@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+/dts-v1/;
+
+#include "sdx75.dtsi"
+
+/ {
+	model = "ZTE U60 Pro";
+	compatible = "zte,u60pro", "qcom,sdx75";
+
+	aliases {
+		serial0 = &uart1;
+	};
+};
+
+&chosen {
+	stdout-path = "serial0:115200n8";
+};
+
+&qupv3_id_0 {
+	status = "okay";
+};
+
+&uart1 {
+	status = "okay";
+};
