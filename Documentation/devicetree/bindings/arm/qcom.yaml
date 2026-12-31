@@ -1089,6 +1089,7 @@ properties:
       - items:
           - enum:
               - qcom,sdx75-idp
+              - zte,u60pro
           - const: qcom,sdx75
 
       - items:
