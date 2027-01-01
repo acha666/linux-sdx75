@@ -1118,6 +1118,17 @@
 			interrupt-controller;
 		};
 
+		tsens: thermal-sensor@c271000 {
+			compatible = "qcom,sdx75-tsens", "qcom,tsens-v2";
+			reg = <0x0 0x0c271000 0x0 0x1000>, /* TM */
+			      <0x0 0x0c222000 0x0 0x1000>; /* SROT */
+			#qcom,sensors = <12>;
+			interrupts = <GIC_SPI 173 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 333 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "uplow", "critical";
+			#thermal-sensor-cells = <1>;
+		};
+
 		aoss_qmp: power-management@c310000 {
 			compatible = "qcom,sdx75-aoss-qmp", "qcom,aoss-qmp";
 			reg = <0 0x0c310000 0 0x1000>;
@@ -1582,6 +1593,176 @@
 			reg = <0x0 0x19100000 0x0 0x34080>;
 			#interconnect-cells = <2>;
 			qcom,bcm-voters = <&apps_bcm_voter>;
+		};
+	};
+
+	thermal-zones {
+		aoss-thermal {
+			thermal-sensors = <&tsens 0>;
+
+			trips {
+				aoss-critical {
+					temperature = <125000>;
+					hysteresis = <5000>;
+					type = "critical";
+				};
+			};
+		};
+
+		cpuss0-thermal {
+			thermal-sensors = <&tsens 1>;
+
+			trips {
+				cpuss0-hot {
+					temperature = <110000>;
+					hysteresis = <10000>;
+					type = "hot";
+				};
+
+				cpuss0-critical {
+					temperature = <125000>;
+					hysteresis = <5000>;
+					type = "critical";
+				};
+			};
+		};
+
+		cpuss1-thermal {
+			thermal-sensors = <&tsens 2>;
+
+			trips {
+				cpuss1-hot {
+					temperature = <110000>;
+					hysteresis = <10000>;
+					type = "hot";
+				};
+
+				cpuss1-critical {
+					temperature = <125000>;
+					hysteresis = <5000>;
+					type = "critical";
+				};
+			};
+		};
+
+		cpuss2-thermal {
+			thermal-sensors = <&tsens 3>;
+
+			trips {
+				cpuss2-hot {
+					temperature = <110000>;
+					hysteresis = <10000>;
+					type = "hot";
+				};
+
+				cpuss2-critical {
+					temperature = <125000>;
+					hysteresis = <5000>;
+					type = "critical";
+				};
+			};
+		};
+
+		cpuss3-thermal {
+			thermal-sensors = <&tsens 4>;
+
+			trips {
+				cpuss3-hot {
+					temperature = <110000>;
+					hysteresis = <10000>;
+					type = "hot";
+				};
+
+				cpuss3-critical {
+					temperature = <125000>;
+					hysteresis = <5000>;
+					type = "critical";
+				};
+			};
+		};
+
+		ethphy-thermal {
+			thermal-sensors = <&tsens 5>;
+
+			trips {
+				ethphy-critical {
+					temperature = <125000>;
+					hysteresis = <5000>;
+					type = "critical";
+				};
+			};
+		};
+
+		mvmss-thermal {
+			thermal-sensors = <&tsens 6>;
+
+			trips {
+				mvmss-critical {
+					temperature = <125000>;
+					hysteresis = <5000>;
+					type = "critical";
+				};
+			};
+		};
+
+		mdmq6-thermal {
+			thermal-sensors = <&tsens 7>;
+
+			trips {
+				mdmq6-critical {
+					temperature = <125000>;
+					hysteresis = <5000>;
+					type = "critical";
+				};
+			};
+		};
+
+		ctile-thermal {
+			thermal-sensors = <&tsens 8>;
+
+			trips {
+				ctile-critical {
+					temperature = <125000>;
+					hysteresis = <5000>;
+					type = "critical";
+				};
+			};
+		};
+
+		mdmss0-thermal {
+			thermal-sensors = <&tsens 9>;
+
+			trips {
+				mdmss0-critical {
+					temperature = <125000>;
+					hysteresis = <5000>;
+					type = "critical";
+				};
+			};
+		};
+
+		mdmss1-thermal {
+			thermal-sensors = <&tsens 10>;
+
+			trips {
+				mdmss1-critical {
+					temperature = <125000>;
+					hysteresis = <5000>;
+					type = "critical";
+				};
+			};
+		};
+
+		mdmss2-thermal {
+			thermal-sensors = <&tsens 11>;
+
+			trips {
+				mdmss2-critical {
+					temperature = <125000>;
+					hysteresis = <5000>;
+					type = "critical";
+				};
+			};
 		};
 	};
 
