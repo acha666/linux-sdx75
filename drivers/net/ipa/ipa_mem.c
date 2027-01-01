@@ -536,6 +536,7 @@ static int ipa_smem_init(struct ipa *ipa, size_t size)
 {
 	struct device *dev = ipa->dev;
 	struct iommu_domain *domain;
+	size_t item_size = size;
 	unsigned long iova;
 	phys_addr_t phys;
 	phys_addr_t addr;
@@ -595,6 +596,8 @@ static int ipa_smem_init(struct ipa *ipa, size_t size)
 
 	ipa->smem_iova = iova;
 	ipa->smem_size = size;
+	ipa->smem_item_addr = addr;
+	ipa->smem_item_size = item_size;
 
 	return 0;
 }
@@ -617,6 +620,8 @@ static void ipa_smem_exit(struct ipa *ipa)
 		dev_err(dev, "couldn't get IPA IOMMU domain for SMEM\n");
 	}
 
+	ipa->smem_item_size = 0;
+	ipa->smem_item_addr = 0;
 	ipa->smem_size = 0;
 	ipa->smem_iova = 0;
 }

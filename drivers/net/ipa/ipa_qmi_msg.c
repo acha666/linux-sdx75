@@ -229,6 +229,45 @@ static const struct qmi_elem_info ipa_mem_range_ei[] = {
 	},
 };
 
+/* QMI message structure definition for struct ipa_filter_stats_info */
+static const struct qmi_elem_info ipa_filter_stats_info_ei[] = {
+	{
+		.data_type	= QMI_UNSIGNED_4_BYTE,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_filter_stats_info, start),
+		.offset		= offsetof(struct ipa_filter_stats_info, start),
+	},
+	{
+		.data_type	= QMI_UNSIGNED_4_BYTE,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_filter_stats_info, size),
+		.offset		= offsetof(struct ipa_filter_stats_info, size),
+	},
+	{
+		.data_type	= QMI_UNSIGNED_1_BYTE,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_filter_stats_info,
+				     start_index),
+		.offset		= offsetof(struct ipa_filter_stats_info,
+					   start_index),
+	},
+	{
+		.data_type	= QMI_UNSIGNED_1_BYTE,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_filter_stats_info,
+				     end_index),
+		.offset		= offsetof(struct ipa_filter_stats_info,
+					   end_index),
+	},
+	{
+		.data_type	= QMI_EOTI,
+	},
+};
+
 /* QMI message structure definition for struct ipa_init_modem_driver_req */
 const struct qmi_elem_info ipa_init_modem_driver_req_ei[] = {
 	{
@@ -620,6 +659,89 @@ const struct qmi_elem_info ipa_init_modem_driver_req_ei[] = {
 					   hw_stats_drop_size),
 	},
 	{
+		.data_type	= QMI_OPT_FLAG,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_init_modem_driver_req,
+				     hw_filter_stats_info_valid),
+		.tlv_type	= 0x23,
+		.offset		= offsetof(struct ipa_init_modem_driver_req,
+					   hw_filter_stats_info_valid),
+	},
+	{
+		.data_type	= QMI_STRUCT,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_init_modem_driver_req,
+				     hw_filter_stats_info),
+		.tlv_type	= 0x23,
+		.offset		= offsetof(struct ipa_init_modem_driver_req,
+					   hw_filter_stats_info),
+		.ei_array	= ipa_filter_stats_info_ei,
+	},
+	{
+		.data_type	= QMI_OPT_FLAG,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_init_modem_driver_req,
+				     smem_info_valid),
+		.tlv_type	= 0x24,
+		.offset		= offsetof(struct ipa_init_modem_driver_req,
+					   smem_info_valid),
+	},
+	{
+		.data_type	= QMI_STRUCT,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_init_modem_driver_req,
+				     smem_info),
+		.tlv_type	= 0x24,
+		.offset		= offsetof(struct ipa_init_modem_driver_req,
+					   smem_info),
+		.ei_array	= ipa_mem_range_ei,
+	},
+	{
+		.data_type	= QMI_OPT_FLAG,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_init_modem_driver_req,
+				     per_stats_smem_info_valid),
+		.tlv_type	= 0x25,
+		.offset		= offsetof(struct ipa_init_modem_driver_req,
+					   per_stats_smem_info_valid),
+	},
+	{
+		.data_type	= QMI_STRUCT,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_init_modem_driver_req,
+				     per_stats_smem_info),
+		.tlv_type	= 0x25,
+		.offset		= offsetof(struct ipa_init_modem_driver_req,
+					   per_stats_smem_info),
+		.ei_array	= ipa_mem_range_ei,
+	},
+	{
+		.data_type	= QMI_OPT_FLAG,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_init_modem_driver_req,
+				     filter_start_id_valid),
+		.tlv_type	= 0x26,
+		.offset		= offsetof(struct ipa_init_modem_driver_req,
+					   filter_start_id_valid),
+	},
+	{
+		.data_type	= QMI_UNSIGNED_2_BYTE,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_init_modem_driver_req,
+				     filter_start_id),
+		.tlv_type	= 0x26,
+		.offset		= offsetof(struct ipa_init_modem_driver_req,
+					   filter_start_id),
+	},
+	{
 		.data_type	= QMI_EOTI,
 	},
 };
@@ -696,6 +818,26 @@ const struct qmi_elem_info ipa_init_modem_driver_rsp_ei[] = {
 		.tlv_type	= 0x12,
 		.offset		= offsetof(struct ipa_init_modem_driver_rsp,
 					   modem_driver_init_pending),
+	},
+	{
+		.data_type	= QMI_OPT_FLAG,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_init_modem_driver_rsp,
+				     filter_start_id_valid),
+		.tlv_type	= 0x13,
+		.offset		= offsetof(struct ipa_init_modem_driver_rsp,
+					   filter_start_id_valid),
+	},
+	{
+		.data_type	= QMI_UNSIGNED_2_BYTE,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_init_modem_driver_rsp,
+				     filter_start_id),
+		.tlv_type	= 0x13,
+		.offset		= offsetof(struct ipa_init_modem_driver_rsp,
+					   filter_start_id),
 	},
 	{
 		.data_type	= QMI_EOTI,

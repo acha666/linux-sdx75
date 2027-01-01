@@ -4,6 +4,7 @@
  * Copyright (C) 2018-2024 Linaro Ltd.
  */
 
+#include <linux/limits.h>
 #include <linux/qrtr.h>
 #include <linux/string.h>
 #include <linux/types.h>
@@ -75,6 +76,17 @@
 #define IPA_MODEM_SVC_VERS		1
 
 #define QMI_INIT_DRIVER_TIMEOUT		60000	/* A minute in milliseconds */
+
+/* The modem's share of the filter and route statistics counters */
+#define IPA_QMI_FILTER_STATS_START	128	/* Index of its first counter */
+#define IPA_QMI_FILTER_STATS_COUNT	52
+#define IPA_QMI_FILTER_STATS_SIZE	16	/* Bytes per counter */
+
+/* Size of the statistics area at the start of the SMEM item */
+#define IPA_QMI_PER_STATS_SIZE		2048
+
+/* The first rule ID the modem is to use for its filter rules */
+#define IPA_QMI_FILTER_START_ID		0x300
 
 /* Send an INIT_COMPLETE indication message to the modem */
 static void ipa_server_init_complete(struct ipa_qmi *ipa_qmi)
@@ -269,6 +281,46 @@ static const struct qmi_msg_handler ipa_client_msg_handlers[] = {
 	{ },
 };
 
+/* Fill in what only IPA v6.0+ reports in an init modem driver request */
+static void init_modem_driver_req_v6_0(struct ipa *ipa,
+				       struct ipa_init_modem_driver_req *req)
+{
+	const struct ipa_mem *mem;
+
+	/* Unlike the others, this offset is relative to the start of IPA
+	 * local memory; ipa->mem_offset is not added.
+	 */
+	mem = ipa_mem_find(ipa, IPA_MEM_STATS_FILTER_ROUTE);
+	if (mem && mem->size) {
+		struct ipa_filter_stats_info *info;
+
+		info = &req->hw_filter_stats_info;
+		info->start = mem->offset;
+		info->size = IPA_QMI_FILTER_STATS_COUNT *
+				IPA_QMI_FILTER_STATS_SIZE;
+		info->start_index = IPA_QMI_FILTER_STATS_START;
+		info->end_index = IPA_QMI_FILTER_STATS_START +
+					IPA_QMI_FILTER_STATS_COUNT - 1;
+		req->hw_filter_stats_info_valid = 1;
+	}
+
+	/* The SMEM item starts with an area for statistics about the AP's
+	 * peripherals, which we leave zeroed.  The modem wants to know
+	 * where that is, and how big the whole item is.
+	 */
+	if (ipa->smem_item_size && ipa->smem_item_addr <= U32_MAX) {
+		req->smem_info.size = ipa->smem_item_size;
+		req->smem_info_valid = 1;
+
+		req->per_stats_smem_info.start = ipa->smem_item_addr;
+		req->per_stats_smem_info.size = IPA_QMI_PER_STATS_SIZE;
+		req->per_stats_smem_info_valid = 1;
+	}
+
+	req->filter_start_id = IPA_QMI_FILTER_START_ID;
+	req->filter_start_id_valid = 1;
+}
+
 /* Return a pointer to an init modem driver request structure, which contains
  * configuration parameters for the modem.  The modem may be started multiple
  * times, but generally these parameters don't change so we can reuse the
@@ -393,6 +445,10 @@ init_modem_driver_req(struct ipa_qmi *ipa_qmi)
 			req.hw_stats_drop_size = mem->size;
 		}
 	}
+
+	/* The modem is told more starting with IPA v6.0 */
+	if (ipa->version >= IPA_VERSION_6_0)
+		init_modem_driver_req_v6_0(ipa, &req);
 
 	return &req;
 }
