@@ -2,6 +2,7 @@
 
 /dts-v1/;
 
+#include <dt-bindings/firmware/qcom,scm.h>
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
 #include "sdx75.dtsi"
 #include "pm7550ba.dtsi"
@@ -14,6 +15,18 @@
 
 	aliases {
 		serial0 = &uart1;
+	};
+
+	reserved-memory {
+		rmtfs_mem: rmtfs {
+			compatible = "qcom,rmtfs-mem";
+			size = <0x0 0x400000>;
+			alignment = <0x0 0x400000>;
+			no-map;
+
+			qcom,client-id = <1>;
+			qcom,vmid = <QCOM_SCM_VMID_MSS_MSA>;
+		};
 	};
 
 	vcc_emmc: regulator-vcc-emmc {
@@ -82,6 +95,13 @@
 };
 
 &qupv3_id_0 {
+	status = "okay";
+};
+
+&remoteproc_mpss {
+	firmware-name = "qcom/sdx75/zte/u60pro/modem.mbn",
+			"qcom/sdx75/zte/u60pro/modem_dtb.mbn";
+
 	status = "okay";
 };
 
