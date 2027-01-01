@@ -61,6 +61,10 @@
 	vdd3-supply = <&vreg_l10b_3p08>;
 };
 
+&pon_pwrkey {
+	status = "okay";
+};
+
 &qupv3_id_0 {
 	status = "okay";
 };
