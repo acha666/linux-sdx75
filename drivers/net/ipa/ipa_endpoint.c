@@ -2136,9 +2136,15 @@ void ipa_endpoint_exit(struct ipa *ipa)
 	memset(ipa->channel_map, 0, sizeof(ipa->channel_map));
 }
 
-/* Returns a bitmask of endpoints that support filtering, or 0 on error */
+/* Define the endpoints, and record which of them support filtering.
+ *
+ * The filter tables are shared with the modem, and hold an entry for
+ * every endpoint that supports filtering.  That can include endpoints
+ * this driver does not define; their entries are given by @filter_extra.
+ */
 int ipa_endpoint_init(struct ipa *ipa, u32 count,
-		      const struct ipa_gsi_endpoint_data *data)
+		      const struct ipa_gsi_endpoint_data *data,
+		      u64 filter_extra)
 {
 	enum ipa_endpoint_name name;
 	u64 filtered;
@@ -2163,12 +2169,22 @@ int ipa_endpoint_init(struct ipa *ipa, u32 count,
 	if (!ipa->enabled)
 		goto err_free_set_up;
 
-	filtered = 0;
+	filtered = filter_extra;
 	for (name = 0; name < count; name++, data++) {
 		if (ipa_gsi_endpoint_data_empty(data))
 			continue;	/* Skip over empty slots */
 
 		ipa_endpoint_init_one(ipa, name, data);
+
+		/* A defined endpoint states its own filtering support */
+		if (filter_extra & BIT_ULL(data->endpoint_id)) {
+			dev_err(ipa->dev,
+				"extra filter entry for defined endpoint %u\n",
+				data->endpoint_id);
+			ipa_endpoint_exit(ipa);
+
+			return -EINVAL;
+		}
 
 		if (data->endpoint.filter_support)
 			filtered |= BIT_ULL(data->endpoint_id);

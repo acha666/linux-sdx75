@@ -186,6 +186,19 @@ bool ipa_filtered_valid(struct ipa *ipa, u64 filtered)
 	return true;
 }
 
+/* A filter table entry can be for an endpoint this driver doesn't define */
+static struct ipa_endpoint *
+ipa_filter_endpoint(struct ipa *ipa, u32 endpoint_id)
+{
+	if (endpoint_id >= ipa->endpoint_count)
+		return NULL;
+
+	if (!test_bit(endpoint_id, ipa->defined))
+		return NULL;
+
+	return &ipa->endpoint[endpoint_id];
+}
+
 /* Zero entry count means no table, so just return a 0 address */
 static dma_addr_t ipa_table_addr(struct ipa *ipa, bool filter_mask, u16 count)
 {
@@ -250,13 +263,13 @@ ipa_filter_reset_table(struct ipa *ipa, bool hashed, bool ipv6, bool modem)
 	 */
 	ee_id = modem ? GSI_EE_MODEM : GSI_EE_AP;
 	while (ep_mask) {
-		u32 endpoint_id = __ffs(ep_mask);
+		u32 endpoint_id = __ffs64(ep_mask);
 		struct ipa_endpoint *endpoint;
 
-		ep_mask ^= BIT(endpoint_id);
+		ep_mask ^= BIT_ULL(endpoint_id);
 
-		endpoint = &ipa->endpoint[endpoint_id];
-		if (endpoint->ee_id == ee_id)
+		endpoint = ipa_filter_endpoint(ipa, endpoint_id);
+		if (endpoint && endpoint->ee_id == ee_id)
 			ipa_table_reset_add(trans, true, hashed, ipv6, slot, 1);
 		slot++;
 	}
@@ -532,13 +545,13 @@ static void ipa_filter_config(struct ipa *ipa, bool modem)
 		return;
 
 	while (ep_mask) {
-		u32 endpoint_id = __ffs(ep_mask);
+		u32 endpoint_id = __ffs64(ep_mask);
 		struct ipa_endpoint *endpoint;
 
-		ep_mask ^= BIT(endpoint_id);
+		ep_mask ^= BIT_ULL(endpoint_id);
 
-		endpoint = &ipa->endpoint[endpoint_id];
-		if (endpoint->ee_id == ee_id)
+		endpoint = ipa_filter_endpoint(ipa, endpoint_id);
+		if (endpoint && endpoint->ee_id == ee_id)
 			ipa_filter_tuple_zero(endpoint);
 	}
 }

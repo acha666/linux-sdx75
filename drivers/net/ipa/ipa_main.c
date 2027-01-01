@@ -872,7 +872,8 @@ static int ipa_probe(struct platform_device *pdev)
 		goto err_mem_exit;
 
 	/* Result is a non-zero mask of endpoints that support filtering */
-	ret = ipa_endpoint_init(ipa, data->endpoint_count, data->endpoint_data);
+	ret = ipa_endpoint_init(ipa, data->endpoint_count, data->endpoint_data,
+				data->filter_extra);
 	if (ret)
 		goto err_gsi_exit;
 
