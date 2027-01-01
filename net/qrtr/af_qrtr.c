@@ -149,11 +149,14 @@ struct qrtr_node {
  * @resume_tx: waiters for a resume tx from the remote
  * @pending: number of waiting senders
  * @tx_failed: indicates that a message with confirm_rx flag was lost
+ * @closed: the remote port has gone away and nothing is known to have taken
+ *	    its place
  */
 struct qrtr_tx_flow {
 	struct wait_queue_head resume_tx;
 	int pending;
 	int tx_failed;
+	int closed;
 };
 
 #define QRTR_TX_FLOW_HIGH	10
@@ -241,11 +244,45 @@ static void qrtr_tx_resume(struct qrtr_node *node, struct sk_buff *skb)
 	if (flow) {
 		spin_lock(&flow->resume_tx.lock);
 		flow->pending = 0;
+		flow->closed = 0;
 		spin_unlock(&flow->resume_tx.lock);
 		wake_up_interruptible_all(&flow->resume_tx);
 	}
 
 	consume_skb(skb);
+}
+
+/**
+ * qrtr_tx_port_gone() - end flow control towards a remote port that is gone
+ * @node:	qrtr_node that the QRTR_TYPE_DEL_CLIENT packet arrived on
+ * @skb:	del_client packet
+ *
+ * A port that was closed does not confirm what it was sent, and what was
+ * counted for it must not be held against whoever is given its number next.
+ */
+static void qrtr_tx_port_gone(struct qrtr_node *node, struct sk_buff *skb)
+{
+	struct qrtr_ctrl_pkt *pkt = (struct qrtr_ctrl_pkt *)skb->data;
+	struct qrtr_tx_flow *flow;
+	unsigned long flags;
+	unsigned long key;
+	u64 remote_node;
+
+	if (skb->len < offsetofend(struct qrtr_ctrl_pkt, client))
+		return;
+
+	remote_node = le32_to_cpu(pkt->client.node);
+	key = remote_node << 32 | le32_to_cpu(pkt->client.port);
+
+	flow = xa_load(&node->qrtr_tx_flow, key);
+	if (!flow)
+		return;
+
+	spin_lock_irqsave(&flow->resume_tx.lock, flags);
+	flow->pending = 0;
+	flow->closed = 1;
+	spin_unlock_irqrestore(&flow->resume_tx.lock, flags);
+	wake_up_interruptible_all(&flow->resume_tx);
 }
 
 /**
@@ -260,6 +297,10 @@ static void qrtr_tx_resume(struct qrtr_node *node, struct sk_buff *skb)
  * message, which will trigger the remote to send a control message of the type
  * QRTR_TYPE_RESUME_TX to reset the counter. If the high watermark is hit
  * further transmision should be paused.
+ *
+ * Nothing is counted for a port that has gone away, as nothing will confirm
+ * it. Each message to it asks for a confirmation instead, so that flow control
+ * resumes with the first one that is answered, by whoever has the port then.
  *
  * Return: 1 if confirm_rx should be set, 0 otherwise or errno failure
  */
@@ -298,6 +339,7 @@ static int qrtr_tx_wait(struct qrtr_node *node, int dest_node, int dest_port,
 	ret = wait_event_interruptible_locked_irq(flow->resume_tx,
 						  flow->pending < QRTR_TX_FLOW_HIGH ||
 						  flow->tx_failed ||
+						  flow->closed ||
 						  !node->ep);
 	if (ret < 0) {
 		confirm_rx = ret;
@@ -305,6 +347,8 @@ static int qrtr_tx_wait(struct qrtr_node *node, int dest_node, int dest_port,
 		confirm_rx = -EPIPE;
 	} else if (flow->tx_failed) {
 		flow->tx_failed = 0;
+		confirm_rx = 1;
+	} else if (flow->closed) {
 		confirm_rx = 1;
 	} else {
 		flow->pending++;
@@ -547,6 +591,9 @@ int qrtr_endpoint_post(struct qrtr_endpoint *ep, const void *data, size_t len)
 		/* Pairs with smp_load_acquire() in qrtr_hello_work() */
 		smp_store_release(&node->hello_rcvd, true);
 	}
+
+	if (cb->type == QRTR_TYPE_DEL_CLIENT)
+		qrtr_tx_port_gone(node, skb);
 
 	if (cb->type == QRTR_TYPE_RESUME_TX) {
 		qrtr_tx_resume(node, skb);
