@@ -2077,13 +2077,14 @@ int gsi_setup(struct gsi *gsi)
 		return -EIO;
 	}
 
-	ret = gsi_irq_setup(gsi);
+	/* The channel count says how many interrupt mask registers exist */
+	ret = gsi_ring_setup(gsi);	/* No matching teardown required */
 	if (ret)
 		return ret;
 
-	ret = gsi_ring_setup(gsi);	/* No matching teardown required */
+	ret = gsi_irq_setup(gsi);
 	if (ret)
-		goto err_irq_teardown;
+		return ret;
 
 	/* Initialize the error log */
 	reg = gsi_reg(gsi, ERROR_LOG);
