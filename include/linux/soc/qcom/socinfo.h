@@ -152,6 +152,7 @@ enum qcom_socinfo_feature_code {
 #define QCOM_ID_QDU1000			545
 #define QCOM_ID_SM7450P			547
 #define QCOM_ID_X1E80100		555
+#define QCOM_ID_SDX75			556
 #define QCOM_ID_SM8650			557
 #define QCOM_ID_SM4450			568
 #define QCOM_ID_SAR1130P		579
