@@ -404,8 +404,11 @@ static void qmi_invoke_handler(struct qmi_handle *qmi, struct sockaddr_qrtr *sq,
 			break;
 	}
 
-	if (!handler->fn)
+	if (!handler->fn) {
+		pr_info("qmi rx: no handler for type %u msg 0x%04x\n",
+			hdr->type, le16_to_cpu(hdr->msg_id));
 		return;
+	}
 
 	dest = kzalloc(handler->decoded_size, GFP_KERNEL);
 	if (!dest)
@@ -484,6 +487,14 @@ static void qmi_handle_message(struct qmi_handle *qmi,
 	}
 
 	hdr = buf;
+
+	/* Bring-up aid: show what arrives, and the start of its contents */
+	pr_info("qmi rx: type %u msg 0x%04x txn %u len %zu from %u:%u\n",
+		hdr->type, le16_to_cpu(hdr->msg_id), le16_to_cpu(hdr->txn_id),
+		len, sq->sq_node, sq->sq_port);
+	print_hex_dump(KERN_INFO, "qmi rx: ", DUMP_PREFIX_OFFSET, 16, 1,
+		       buf + sizeof(*hdr),
+		       min_t(size_t, len - sizeof(*hdr), 64), false);
 
 	/* If this is a response, find the matching transaction handle */
 	if (hdr->type == QMI_RESPONSE) {

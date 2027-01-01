@@ -22,6 +22,7 @@
 
 struct device;
 struct platform_device;
+struct seq_file;
 
 struct gsi;
 struct gsi_trans;
@@ -153,6 +154,18 @@ struct gsi {
 	struct gsi_evt_ring evt_ring[GSI_EVT_RING_COUNT_MAX];
 	struct net_device *dummy_dev;	/* needed for NAPI */
 };
+
+/* Bring-up aid: a line into a debugfs file or, without one, into the log */
+#define bringup_line(dev, s, fmt, ...)					\
+	do {								\
+		if (s)							\
+			seq_printf(s, fmt "\n", ##__VA_ARGS__);		\
+		else							\
+			dev_info(dev, "bring-up: " fmt "\n", ##__VA_ARGS__); \
+	} while (0)
+
+/* Bring-up aid: the GSI registers of the AP, into @s or the log */
+void gsi_bringup_regs(struct gsi *gsi, struct seq_file *s);
 
 /**
  * gsi_setup() - Set up the GSI subsystem

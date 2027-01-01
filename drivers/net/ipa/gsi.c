@@ -6,6 +6,7 @@
 
 #include <linux/bits.h>
 #include <linux/bug.h>
+#include <linux/debugfs.h>
 #include <linux/completion.h>
 #include <linux/interrupt.h>
 #include <linux/mutex.h>
@@ -828,7 +829,15 @@ static void gsi_channel_trans_quiesce(struct gsi_channel *channel)
 	/* Get the last transaction, and wait for it to complete */
 	trans = gsi_channel_trans_last(channel);
 	if (trans) {
-		wait_for_completion(&trans->completion);
+		/* Bring-up aid: do not wait forever, and then leave the
+		 * transaction alone; see gsi_trans_commit_wait()
+		 */
+		if (!wait_for_completion_timeout(&trans->completion, 5 * HZ)) {
+			dev_err(channel->gsi->dev,
+				"bring-up: channel %u: last transaction not completed after 5 s, going on\n",
+				gsi_channel_id(channel));
+			return;
+		}
 		gsi_trans_free(trans);
 	}
 }
@@ -2081,6 +2090,12 @@ static int gsi_ring_setup(struct gsi *gsi)
 	}
 	gsi->evt_ring_count = count;
 
+	dev_info(dev, "bring-up: GSI has %u channels, %u event rings for the AP\n",
+		 reg_decode(gsi_reg(gsi, HW_PARAM_2), NUM_CH_PER_EE,
+			    ioread32(gsi->virt +
+				     reg_offset(gsi_reg(gsi, HW_PARAM_2)))),
+		 count);
+
 	return 0;
 }
 
@@ -2377,6 +2392,107 @@ static void gsi_channel_exit(struct gsi *gsi)
 }
 
 /* Init function for GSI.  GSI hardware does not need to be "ready" */
+/* Bring-up aid: what each AP channel has sent, completed and received */
+static int gsi_channels_show(struct seq_file *s, void *unused)
+{
+	struct gsi *gsi = s->private;
+	u32 channel_id;
+
+	seq_puts(s, "channel dir trans bytes completed-trans completed-bytes\n");
+	for (channel_id = 0; channel_id < GSI_CHANNEL_COUNT_MAX; channel_id++) {
+		struct gsi_channel *channel = &gsi->channel[channel_id];
+
+		if (!channel->gsi)
+			continue;	/* Not an AP channel */
+
+		seq_printf(s, "%u %s %llu %llu %llu %llu\n", channel_id,
+			   channel->toward_ipa ? "tx" : "rx",
+			   channel->trans_count, channel->byte_count,
+			   channel->compl_trans_count,
+			   channel->compl_byte_count);
+	}
+
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(gsi_channels);
+
+/* Bring-up aid: the registers of one channel or event ring on a line */
+static void gsi_bringup_regs_one(struct gsi *gsi, struct seq_file *s,
+				 const char *what, u32 n, u32 first, u32 last)
+{
+	char buf[640];
+	int len = 0;
+	u32 id;
+
+	for (id = first; id <= last; id++) {
+		const struct reg *reg = gsi->regs->reg[id];
+
+		if (!reg)
+			continue;
+		len += scnprintf(buf + len, sizeof(buf) - len, " %s=0x%x",
+				 reg->name,
+				 ioread32(gsi->virt + reg_n_offset(reg, n)));
+	}
+	bringup_line(gsi->dev, s, "gsi %s %u:%s", what, n, buf);
+}
+
+/* Bring-up aid: the GSI registers of the AP.  Only what the driver itself
+ * reads at some point, or what sits next to it: nothing of another
+ * execution environment, no channel or event ring that is not the AP's.
+ * The caller sees to it that the hardware is powered.
+ */
+void gsi_bringup_regs(struct gsi *gsi, struct seq_file *s)
+{
+	u32 id;
+	u32 n;
+
+	for (id = 0; id < gsi->regs->reg_count; id++) {
+		const struct reg *reg = gsi->regs->reg[id];
+
+		if (!reg)
+			continue;
+		if (id >= CH_C_CNTXT_0 && id <= EV_CH_E_DOORBELL_0)
+			continue;	/* Per channel or event ring, below */
+
+		switch (id) {
+		case INTER_EE_SRC_CH_IRQ_MSK:
+		case INTER_EE_SRC_EV_CH_IRQ_MSK:
+		case CH_CMD:
+		case EV_CH_CMD:
+		case GENERIC_CMD:
+		case CNTXT_SRC_CH_IRQ_CLR:
+		case CNTXT_SRC_EV_CH_IRQ_CLR:
+		case CNTXT_SRC_IEOB_IRQ_CLR:
+		case CNTXT_GLOB_IRQ_CLR:
+		case CNTXT_GSI_IRQ_CLR:
+		case ERROR_LOG_CLR:
+			continue;	/* Written, not read */
+		}
+
+		/* The few with a stride here have one word per 32 channels */
+		for (n = 0; n < (reg->stride ? 2 : 1); n++)
+			bringup_line(gsi->dev, s, "gsi %s[%u] = 0x%08x",
+				     reg->name, n,
+				     ioread32(gsi->virt + reg_n_offset(reg, n)));
+	}
+
+	/* The AP's channels, each followed by its event ring */
+	for (n = 0; n < GSI_CHANNEL_COUNT_MAX; n++) {
+		struct gsi_channel *channel = &gsi->channel[n];
+
+		if (!channel->gsi)
+			continue;
+
+		gsi_bringup_regs_one(gsi, s, "channel", n,
+				     CH_C_CNTXT_0, CH_C_SCRATCH_3);
+		gsi_bringup_regs_one(gsi, s, "event ring",
+				     channel->evt_ring_id,
+				     EV_CH_E_CNTXT_0, EV_CH_E_SCRATCH_1);
+	}
+}
+
+static struct dentry *gsi_debugfs;
+
 int gsi_init(struct gsi *gsi, struct platform_device *pdev,
 	     enum ipa_version version, u32 count,
 	     const struct ipa_gsi_endpoint_data *data)
@@ -2410,6 +2526,10 @@ int gsi_init(struct gsi *gsi, struct platform_device *pdev,
 
 	mutex_init(&gsi->mutex);
 
+	gsi_debugfs = debugfs_create_dir("ipa-bringup", NULL);
+	debugfs_create_file("channels", 0400, gsi_debugfs, gsi,
+			    &gsi_channels_fops);
+
 	return 0;
 
 err_reg_exit:
@@ -2422,6 +2542,7 @@ err_reg_exit:
 /* Inverse of gsi_init() */
 void gsi_exit(struct gsi *gsi)
 {
+	debugfs_remove_recursive(gsi_debugfs);
 	mutex_destroy(&gsi->mutex);
 	gsi_channel_exit(gsi);
 	free_netdev(gsi->dummy_dev);

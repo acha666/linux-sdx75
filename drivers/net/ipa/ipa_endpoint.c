@@ -1614,6 +1614,17 @@ static void ipa_endpoint_status_parse(struct ipa_endpoint *endpoint,
 
 		/* Skip over status packets that lack packet data */
 		length = ipa_status_extract(ipa, data, STATUS_LENGTH);
+		dev_info_ratelimited(dev,
+				     "bring-up: endpoint %u status: opcode %u exception %u length %u from %u to %u\n",
+				     endpoint->endpoint_id,
+				     ipa_status_extract(ipa, data, STATUS_OPCODE),
+				     ipa_status_extract(ipa, data,
+							STATUS_EXCEPTION),
+				     length,
+				     ipa_status_extract(ipa, data,
+							STATUS_SRC_ENDPOINT),
+				     ipa_status_extract(ipa, data,
+							STATUS_DST_ENDPOINT));
 		if (!length || ipa_endpoint_status_skip(endpoint, data)) {
 			data += IPA_STATUS_SIZE;
 			resid -= IPA_STATUS_SIZE;
@@ -2086,6 +2097,9 @@ int ipa_endpoint_config(struct ipa *ipa)
 	tx_count = reg_decode(reg, MAX_CONS_PIPES, val);
 	rx_count = reg_decode(reg, MAX_PROD_PIPES, val);
 	rx_base = reg_decode(reg, PROD_LOWEST, val);
+
+	dev_info(dev, "bring-up: FLAVOR_0 0x%08x: %u TX, %u RX from %u\n",
+		 val, tx_count, rx_count, rx_base);
 
 	limit = rx_base + rx_count;
 	if (limit > IPA_ENDPOINT_MAX) {

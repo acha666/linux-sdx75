@@ -652,7 +652,10 @@ u32 ipa_cmd_pipeline_clear_count(void)
 
 void ipa_cmd_pipeline_clear_wait(struct ipa *ipa)
 {
-	wait_for_completion(&ipa->completion);
+	/* Bring-up aid: do not wait forever, see gsi_trans_commit_wait() */
+	if (!wait_for_completion_timeout(&ipa->completion, 5 * HZ))
+		dev_err(ipa->dev,
+			"bring-up: pipeline not clear after 5 s, going on\n");
 }
 
 /* Allocate a transaction for the command TX endpoint */
