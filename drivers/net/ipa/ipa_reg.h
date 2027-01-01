@@ -80,6 +80,11 @@ enum ipa_reg_id {
 	DST_RSRC_GRP_23_RSRC_TYPE,
 	DST_RSRC_GRP_45_RSRC_TYPE,	/* Not IPA v3.5+; IPA v4.5, IPA v5.0 */
 	DST_RSRC_GRP_67_RSRC_TYPE,		/* Not IPA v3.5+; IPA v5.0 */
+	SRC_RSRC_TYPE_01_RSRC_GRP,			/* IPA v6.0+ */
+	SRC_RSRC_TYPE_23_RSRC_GRP,			/* IPA v6.0+ */
+	SRC_RSRC_TYPE_45_RSRC_GRP,			/* IPA v6.0+ */
+	DST_RSRC_TYPE_01_RSRC_GRP,			/* IPA v6.0+ */
+	DST_RSRC_TYPE_23_RSRC_GRP,			/* IPA v6.0+ */
 	ENDP_INIT_CTRL,		/* Not IPA v4.2+ for TX, not IPA v4.0+ for RX */
 	ENDP_INIT_CFG,
 	ENDP_INIT_NAT,			/* TX only */
@@ -307,7 +312,8 @@ enum ipa_pulse_gran {
 	IPA_GRAN_655350_US			= 0x7,
 };
 
-/* {SRC,DST}_RSRC_GRP_{01,23,45,67}_RSRC_TYPE registers */
+/* {SRC,DST}_RSRC_GRP_{01,23,45,67}_RSRC_TYPE registers (not IPA v6.0+) */
+/* {SRC,DST}_RSRC_TYPE_{01,23,45}_RSRC_GRP registers (IPA v6.0+) */
 enum ipa_reg_rsrc_grp_rsrc_type_field_id {
 	X_MIN_LIM,
 	X_MAX_LIM,
@@ -639,6 +645,7 @@ extern const struct regs ipa_regs_v4_9;
 extern const struct regs ipa_regs_v4_11;
 extern const struct regs ipa_regs_v5_0;
 extern const struct regs ipa_regs_v5_5;
+extern const struct regs ipa_regs_v6_0;
 
 const struct reg *ipa_reg(struct ipa *ipa, enum ipa_reg_id reg_id);
 

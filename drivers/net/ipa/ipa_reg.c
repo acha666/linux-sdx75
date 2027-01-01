@@ -45,12 +45,27 @@ static bool ipa_reg_id_valid(struct ipa *ipa, enum ipa_reg_id reg_id)
 	case DST_RSRC_GRP_45_RSRC_TYPE:
 		return version <= IPA_VERSION_3_1 ||
 		       version == IPA_VERSION_4_5 ||
-		       version >= IPA_VERSION_5_0;
+		       (version >= IPA_VERSION_5_0 &&
+			version < IPA_VERSION_6_0);
 
 	case SRC_RSRC_GRP_67_RSRC_TYPE:
 	case DST_RSRC_GRP_67_RSRC_TYPE:
 		return version <= IPA_VERSION_3_1 ||
-		       version >= IPA_VERSION_5_0;
+		       (version >= IPA_VERSION_5_0 &&
+			version < IPA_VERSION_6_0);
+
+	case SRC_RSRC_GRP_01_RSRC_TYPE:
+	case SRC_RSRC_GRP_23_RSRC_TYPE:
+	case DST_RSRC_GRP_01_RSRC_TYPE:
+	case DST_RSRC_GRP_23_RSRC_TYPE:
+		return version < IPA_VERSION_6_0;
+
+	case SRC_RSRC_TYPE_01_RSRC_GRP:
+	case SRC_RSRC_TYPE_23_RSRC_GRP:
+	case SRC_RSRC_TYPE_45_RSRC_GRP:
+	case DST_RSRC_TYPE_01_RSRC_GRP:
+	case DST_RSRC_TYPE_23_RSRC_GRP:
+		return version >= IPA_VERSION_6_0;
 
 	case ENDP_FILTER_ROUTER_HSH_CFG:
 		return version < IPA_VERSION_5_0 &&
@@ -69,10 +84,6 @@ static bool ipa_reg_id_valid(struct ipa *ipa, enum ipa_reg_id reg_id)
 	case STATE_AGGR_ACTIVE:
 	case LOCAL_PKT_PROC_CNTXT:
 	case AGGR_FORCE_CLOSE:
-	case SRC_RSRC_GRP_01_RSRC_TYPE:
-	case SRC_RSRC_GRP_23_RSRC_TYPE:
-	case DST_RSRC_GRP_01_RSRC_TYPE:
-	case DST_RSRC_GRP_23_RSRC_TYPE:
 	case ENDP_INIT_CTRL:
 	case ENDP_INIT_CFG:
 	case ENDP_INIT_NAT:
@@ -131,6 +142,8 @@ static const struct regs *ipa_regs(enum ipa_version version)
 		return &ipa_regs_v5_0;
 	case IPA_VERSION_5_5:
 		return &ipa_regs_v5_5;
+	case IPA_VERSION_6_0:
+		return &ipa_regs_v6_0;
 	default:
 		return NULL;
 	}

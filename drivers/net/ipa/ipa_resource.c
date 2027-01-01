@@ -67,8 +67,9 @@ static bool ipa_resource_limits_valid(struct ipa *ipa,
 	return true;
 }
 
+/* The register is indexed by resource type, or by group for IPA v6.0+ */
 static void
-ipa_resource_config_common(struct ipa *ipa, u32 resource_type,
+ipa_resource_config_common(struct ipa *ipa, u32 n,
 			   const struct reg *reg,
 			   const struct ipa_resource_limits *xlimits,
 			   const struct ipa_resource_limits *ylimits)
@@ -82,7 +83,7 @@ ipa_resource_config_common(struct ipa *ipa, u32 resource_type,
 		val |= reg_encode(reg, Y_MAX_LIM, ylimits->max);
 	}
 
-	iowrite32(val, ipa->reg_virt + reg_n_offset(reg, resource_type));
+	iowrite32(val, ipa->reg_virt + reg_n_offset(reg, n));
 }
 
 static void ipa_resource_config_src(struct ipa *ipa, u32 resource_type,
@@ -159,6 +160,61 @@ static void ipa_resource_config_dst(struct ipa *ipa, u32 resource_type,
 				   &resource->limits[6], ylimits);
 }
 
+/* Starting with IPA v6.0 each register holds the limits of two resource
+ * types for one group, rather than the limits of two groups for one type.
+ */
+static const enum ipa_reg_id ipa_resource_src_reg_id[] = {
+	SRC_RSRC_TYPE_01_RSRC_GRP,
+	SRC_RSRC_TYPE_23_RSRC_GRP,
+	SRC_RSRC_TYPE_45_RSRC_GRP,
+};
+
+static const enum ipa_reg_id ipa_resource_dst_reg_id[] = {
+	DST_RSRC_TYPE_01_RSRC_GRP,
+	DST_RSRC_TYPE_23_RSRC_GRP,
+};
+
+static void ipa_resource_config_group(struct ipa *ipa, u32 group,
+				      const enum ipa_reg_id *reg_id,
+				      const struct ipa_resource *resource,
+				      u32 resource_count)
+{
+	u32 i;
+
+	for (i = 0; i < resource_count; i += 2) {
+		const struct ipa_resource_limits *ylimits = NULL;
+
+		if (i + 1 < resource_count)
+			ylimits = &resource[i + 1].limits[group];
+
+		ipa_resource_config_common(ipa, group,
+					   ipa_reg(ipa, reg_id[i / 2]),
+					   &resource[i].limits[group], ylimits);
+	}
+}
+
+static int ipa_resource_config_by_group(struct ipa *ipa,
+					const struct ipa_resource_data *data)
+{
+	u32 group;
+
+	if (data->resource_src_count > 2 * ARRAY_SIZE(ipa_resource_src_reg_id) ||
+	    data->resource_dst_count > 2 * ARRAY_SIZE(ipa_resource_dst_reg_id))
+		return -EINVAL;
+
+	for (group = 0; group < data->rsrc_group_src_count; group++)
+		ipa_resource_config_group(ipa, group, ipa_resource_src_reg_id,
+					  data->resource_src,
+					  data->resource_src_count);
+
+	for (group = 0; group < data->rsrc_group_dst_count; group++)
+		ipa_resource_config_group(ipa, group, ipa_resource_dst_reg_id,
+					  data->resource_dst,
+					  data->resource_dst_count);
+
+	return 0;
+}
+
 /* Configure resources; there is no ipa_resource_deconfig() */
 int ipa_resource_config(struct ipa *ipa, const struct ipa_resource_data *data)
 {
@@ -166,6 +222,9 @@ int ipa_resource_config(struct ipa *ipa, const struct ipa_resource_data *data)
 
 	if (!ipa_resource_limits_valid(ipa, data))
 		return -EINVAL;
+
+	if (ipa->version >= IPA_VERSION_6_0)
+		return ipa_resource_config_by_group(ipa, data);
 
 	for (i = 0; i < data->resource_src_count; i++)
 		ipa_resource_config_src(ipa, i, data);
