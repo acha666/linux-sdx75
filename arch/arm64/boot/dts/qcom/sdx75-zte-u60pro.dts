@@ -71,6 +71,8 @@
 
 &usb {
 	dr_mode = "peripheral";
+	/* Enumeration fails at the first attempt without this limit */
+	maximum-speed = "high-speed";
 
 	status = "okay";
 };
