@@ -65,6 +65,7 @@ static bool ipa_reg_id_valid(struct ipa *ipa, enum ipa_reg_id reg_id)
 	case SRC_RSRC_TYPE_45_RSRC_GRP:
 	case DST_RSRC_TYPE_01_RSRC_GRP:
 	case DST_RSRC_TYPE_23_RSRC_GRP:
+	case ENDP_INIT_DRBIP_CFG:
 		return version >= IPA_VERSION_6_0;
 
 	case ENDP_FILTER_ROUTER_HSH_CFG:

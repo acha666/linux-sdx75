@@ -899,6 +899,15 @@ static void ipa_endpoint_init_hdr_metadata_mask(struct ipa_endpoint *endpoint)
 	iowrite32(val, ipa->reg_virt + offset);
 }
 
+/* Does this TX endpoint's sequencer type end in the DRBIP stage? */
+static bool ipa_endpoint_drbip(struct ipa_endpoint *endpoint)
+{
+	if (endpoint->ipa->version < IPA_VERSION_6_0)
+		return false;
+
+	return endpoint->config.tx.seq_type == IPA_SEQ_3_PASS_ENCAP_DRBIP;
+}
+
 static void ipa_endpoint_init_mode(struct ipa_endpoint *endpoint)
 {
 	struct ipa *ipa = endpoint->ipa;
@@ -918,6 +927,17 @@ static void ipa_endpoint_init_mode(struct ipa_endpoint *endpoint)
 		val |= reg_encode(reg, DEST_PIPE_INDEX, dma_endpoint_id);
 	} else {
 		val = reg_encode(reg, ENDP_MODE, IPA_BASIC);
+		if (ipa_endpoint_drbip(endpoint)) {
+			enum ipa_endpoint_name name = IPA_ENDPOINT_AP_LAN_RX;
+			u32 lan_endpoint_id = ipa->name_map[name]->endpoint_id;
+
+			/* The DRBIP stage has to be enabled here as well,
+			 * and is given the AP LAN endpoint as destination.
+			 */
+			val |= reg_bit(reg, DRBIP_ACL_ENABLE);
+			val |= reg_encode(reg, DEST_PIPE_INDEX,
+					  lan_endpoint_id);
+		}
 	}
 	/* All other bits unspecified (and 0) */
 
@@ -1222,6 +1242,37 @@ static void ipa_endpoint_init_seq(struct ipa_endpoint *endpoint)
 	if (ipa->version < IPA_VERSION_4_5)
 		val |= reg_encode(reg, SEQ_REP_TYPE,
 				  endpoint->config.tx.seq_rep_type);
+
+	iowrite32(val, ipa->reg_virt + reg_n_offset(reg, endpoint_id));
+}
+
+/* The largest packet the DRBIP stage is set up for, in bytes */
+#define IPA_DRBIP_PACKET_SIZE_MAX	1520
+
+static void ipa_endpoint_init_drbip(struct ipa_endpoint *endpoint)
+{
+	u32 endpoint_id = endpoint->endpoint_id;
+	struct ipa *ipa = endpoint->ipa;
+	const struct reg *reg;
+	u32 sectors;
+	u32 val;
+
+	if (!endpoint->toward_ipa)
+		return;		/* Register not valid for RX endpoints */
+
+	if (!ipa_endpoint_drbip(endpoint))
+		return;
+
+	reg = ipa_reg(ipa, ENDP_INIT_DRBIP_CFG);
+
+	/* The number of data sectors wanted is the number of 512 byte
+	 * units needed for the largest packet, less its first 256 bytes.
+	 */
+	sectors = DIV_ROUND_UP(IPA_DRBIP_PACKET_SIZE_MAX - 256, 512);
+	val = reg_encode(reg, DRBIP_DATA_SECTORS, sectors);
+	val |= reg_encode(reg, DRBIP_RSRC_GRP,
+			  endpoint->config.tx.drbip_group);
+	/* DRBIP_OPERATION_MODE is 0 */
 
 	iowrite32(val, ipa->reg_virt + reg_n_offset(reg, endpoint_id));
 }
@@ -1808,6 +1859,7 @@ static void ipa_endpoint_program(struct ipa_endpoint *endpoint)
 	ipa_endpoint_init_deaggr(endpoint);
 	ipa_endpoint_init_rsrc_grp(endpoint);
 	ipa_endpoint_init_seq(endpoint);
+	ipa_endpoint_init_drbip(endpoint);
 	ipa_endpoint_status(endpoint);
 }
 

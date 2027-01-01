@@ -44,7 +44,10 @@ enum ipa_endpoint_name {
  * struct ipa_endpoint_tx - Endpoint configuration for TX endpoints
  * @seq_type:		primary packet processing sequencer type
  * @seq_rep_type:	sequencer type for replication processing
+ * @drbip_group:	resource group used by the DRBIP stage
  * @status_endpoint:	endpoint to which status elements are sent
+ *
+ * The @drbip_group is only used if @seq_type ends in the DRBIP stage.
  *
  * The @status_endpoint is only valid if the endpoint's @status_enable
  * flag is set.
@@ -52,6 +55,7 @@ enum ipa_endpoint_name {
 struct ipa_endpoint_tx {
 	enum ipa_seq_type seq_type;
 	enum ipa_seq_rep_type seq_rep_type;
+	u32 drbip_group;
 	enum ipa_endpoint_name status_endpoint;
 };
 

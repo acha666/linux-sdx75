@@ -378,6 +378,18 @@ static const u32 reg_endp_init_seq_fmask[] = {
 
 REG_STRIDE_FIELDS(ENDP_INIT_SEQ, endp_init_seq, 0x0000103c, 0x0100);
 
+static const u32 reg_endp_init_drbip_cfg_fmask[] = {
+	[DRBIP_DATA_SECTORS]				= GENMASK(5, 0),
+						/* Bits 6-7 reserved */
+	[DRBIP_RSRC_GRP]				= GENMASK(10, 8),
+						/* Bits 11-23 reserved */
+	[DRBIP_OPERATION_MODE]				= GENMASK(25, 24),
+						/* Bits 26-31 reserved */
+};
+
+REG_STRIDE_FIELDS(ENDP_INIT_DRBIP_CFG, endp_init_drbip_cfg,
+		  0x00001054, 0x0100);
+
 static const u32 reg_endp_status_fmask[] = {
 	[STATUS_EN]					= BIT(0),
 	[STATUS_ENDP]					= GENMASK(8, 1),
@@ -480,6 +492,7 @@ static const struct reg *reg_array[] = {
 	[ENDP_INIT_DEAGGR]		= &reg_endp_init_deaggr,
 	[ENDP_INIT_RSRC_GRP]		= &reg_endp_init_rsrc_grp,
 	[ENDP_INIT_SEQ]			= &reg_endp_init_seq,
+	[ENDP_INIT_DRBIP_CFG]		= &reg_endp_init_drbip_cfg,
 	[ENDP_STATUS]			= &reg_endp_status,
 	[ENDP_FILTER_CACHE_CFG]		= &reg_endp_filter_cache_cfg,
 	[ENDP_ROUTER_CACHE_CFG]		= &reg_endp_router_cache_cfg,
