@@ -1338,11 +1338,19 @@ static void ipa_endpoint_status(struct ipa_endpoint *endpoint)
 			status_endpoint_id = ipa->name_map[name]->endpoint_id;
 
 			val |= reg_encode(reg, STATUS_ENDP, status_endpoint_id);
+
+			/* The status endpoint is there for exceptions; a
+			 * status for every packet sent is not wanted.
+			 */
+			if (ipa->version >= IPA_VERSION_6_0)
+				val |= reg_bit(reg, STATUS_PKT_SUPPRESS);
 		}
 		/* STATUS_LOCATION is 0, meaning IPA packet status
 		 * precedes the packet (not present for IPA v4.5+)
 		 */
-		/* STATUS_PKT_SUPPRESS_FMASK is 0 (not present for v4.0+) */
+		/* Otherwise STATUS_PKT_SUPPRESS is 0 (not present before
+		 * IPA v4.0)
+		 */
 	}
 
 	iowrite32(val, ipa->reg_virt + reg_n_offset(reg, endpoint_id));
