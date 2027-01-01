@@ -5,6 +5,7 @@
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
 #include "sdx75.dtsi"
 #include "pm7550ba.dtsi"
+#include "pmk8550.dtsi"
 #include "pmx75.dtsi"
 
 / {
