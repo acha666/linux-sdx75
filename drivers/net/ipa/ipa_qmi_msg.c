@@ -843,3 +843,277 @@ const struct qmi_elem_info ipa_init_modem_driver_rsp_ei[] = {
 		.data_type	= QMI_EOTI,
 	},
 };
+
+/* QMI message structure definition for struct ipa_filter_spec */
+static const struct qmi_elem_info ipa_filter_spec_ei[] = {
+	{
+		.data_type	= QMI_UNSIGNED_1_BYTE,
+		.elem_len	= IPA_QMI_FILTER_SPEC_RULE_SIZE,
+		.elem_size	= sizeof(u8),
+		.array_type	= STATIC_ARRAY,
+		.offset		= offsetof(struct ipa_filter_spec,
+					   rule),
+	},
+	{
+		.data_type	= QMI_UNSIGNED_4_BYTE,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_filter_spec,
+				     rule_id),
+		.offset		= offsetof(struct ipa_filter_spec,
+					   rule_id),
+	},
+	{
+		.data_type	= QMI_UNSIGNED_1_BYTE,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_filter_spec,
+				     hashable),
+		.offset		= offsetof(struct ipa_filter_spec,
+					   hashable),
+	},
+	{
+		.data_type	= QMI_EOTI,
+	},
+};
+
+/* QMI message structure definition for struct ipa_install_filter_rule_req */
+const struct qmi_elem_info ipa_install_filter_rule_req_ei[] = {
+	{
+		.data_type	= QMI_OPT_FLAG,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_install_filter_rule_req,
+				     filter_spec_ex_list_valid),
+		.tlv_type	= 0x15,
+		.offset		= offsetof(struct ipa_install_filter_rule_req,
+					   filter_spec_ex_list_valid),
+	},
+	{
+		.data_type	= QMI_DATA_LEN,
+		.elem_len	= 1,
+		.elem_size	= sizeof(u8),
+		.tlv_type	= 0x15,
+		.offset		= offsetof(struct ipa_install_filter_rule_req,
+					   filter_spec_ex_list_len),
+	},
+	{
+		.data_type	= QMI_STRUCT,
+		.elem_len	= IPA_QMI_FILTER_COUNT_MAX,
+		.elem_size	= sizeof(struct ipa_filter_spec),
+		.array_type	= VAR_LEN_ARRAY,
+		.tlv_type	= 0x15,
+		.offset		= offsetof(struct ipa_install_filter_rule_req,
+					   filter_spec_ex_list),
+		.ei_array	= ipa_filter_spec_ei,
+	},
+	{
+		.data_type	= QMI_OPT_FLAG,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_install_filter_rule_req,
+				     filter_spec_ex2_list_valid),
+		.tlv_type	= 0x16,
+		.offset		= offsetof(struct ipa_install_filter_rule_req,
+					   filter_spec_ex2_list_valid),
+	},
+	{
+		.data_type	= QMI_DATA_LEN,
+		.elem_len	= 1,
+		.elem_size	= sizeof(u8),
+		.tlv_type	= 0x16,
+		.offset		= offsetof(struct ipa_install_filter_rule_req,
+					   filter_spec_ex2_list_len),
+	},
+	{
+		.data_type	= QMI_STRUCT,
+		.elem_len	= IPA_QMI_FILTER_COUNT_MAX,
+		.elem_size	= sizeof(struct ipa_filter_spec),
+		.array_type	= VAR_LEN_ARRAY,
+		.tlv_type	= 0x16,
+		.offset		= offsetof(struct ipa_install_filter_rule_req,
+					   filter_spec_ex2_list),
+		.ei_array	= ipa_filter_spec_ei,
+	},
+	{
+		.data_type	= QMI_EOTI,
+	},
+};
+
+/* QMI message structure definition for struct ipa_install_filter_rule_rsp */
+const struct qmi_elem_info ipa_install_filter_rule_rsp_ei[] = {
+	{
+		.data_type	= QMI_STRUCT,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_install_filter_rule_rsp,
+				     rsp),
+		.tlv_type	= 0x02,
+		.offset		= offsetof(struct ipa_install_filter_rule_rsp,
+					   rsp),
+		.ei_array	= qmi_response_type_v01_ei,
+	},
+	{
+		.data_type	= QMI_OPT_FLAG,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_install_filter_rule_rsp,
+				     rule_id_valid),
+		.tlv_type	= 0x11,
+		.offset		= offsetof(struct ipa_install_filter_rule_rsp,
+					   rule_id_valid),
+	},
+	{
+		.data_type	= QMI_DATA_LEN,
+		.elem_len	= 1,
+		.elem_size	= sizeof(u8),
+		.tlv_type	= 0x11,
+		.offset		= offsetof(struct ipa_install_filter_rule_rsp,
+					   rule_id_len),
+	},
+	{
+		.data_type	= QMI_UNSIGNED_4_BYTE,
+		.elem_len	= IPA_QMI_FILTER_COUNT_MAX,
+		.elem_size	= sizeof(u32),
+		.array_type	= VAR_LEN_ARRAY,
+		.tlv_type	= 0x11,
+		.offset		= offsetof(struct ipa_install_filter_rule_rsp,
+					   rule_id),
+	},
+	{
+		.data_type	= QMI_EOTI,
+	},
+};
+
+/* QMI message structure definition for struct ipa_filter_index */
+static const struct qmi_elem_info ipa_filter_index_ei[] = {
+	{
+		.data_type	= QMI_UNSIGNED_4_BYTE,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_filter_index,
+				     handle),
+		.offset		= offsetof(struct ipa_filter_index,
+					   handle),
+	},
+	{
+		.data_type	= QMI_UNSIGNED_4_BYTE,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_filter_index,
+				     index),
+		.offset		= offsetof(struct ipa_filter_index,
+					   index),
+	},
+	{
+		.data_type	= QMI_EOTI,
+	},
+};
+
+/* QMI message structure definition for struct ipa_filter_installed_notif_req */
+const struct qmi_elem_info ipa_filter_installed_notif_req_ei[] = {
+	{
+		.data_type	= QMI_UNSIGNED_4_BYTE,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_filter_installed_notif_req,
+				     source_pipe_index),
+		.tlv_type	= 0x01,
+		.offset		= offsetof(struct ipa_filter_installed_notif_req,
+					   source_pipe_index),
+	},
+	{
+		.data_type	= QMI_UNSIGNED_2_BYTE,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_filter_installed_notif_req,
+				     install_status),
+		.tlv_type	= 0x02,
+		.offset		= offsetof(struct ipa_filter_installed_notif_req,
+					   install_status),
+	},
+	{
+		.data_type	= QMI_DATA_LEN,
+		.elem_len	= 1,
+		.elem_size	= sizeof(u8),
+		.tlv_type	= 0x03,
+		.offset		= offsetof(struct ipa_filter_installed_notif_req,
+					   filter_index_list_len),
+	},
+	{
+		.data_type	= QMI_STRUCT,
+		.elem_len	= IPA_QMI_FILTER_COUNT_MAX,
+		.elem_size	= sizeof(struct ipa_filter_index),
+		.array_type	= VAR_LEN_ARRAY,
+		.tlv_type	= 0x03,
+		.offset		= offsetof(struct ipa_filter_installed_notif_req,
+					   filter_index_list),
+		.ei_array	= ipa_filter_index_ei,
+	},
+	{
+		.data_type	= QMI_EOTI,
+	},
+};
+
+/* QMI message structure definition for struct ipa_filter_installed_notif_rsp */
+const struct qmi_elem_info ipa_filter_installed_notif_rsp_ei[] = {
+	{
+		.data_type	= QMI_STRUCT,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_filter_installed_notif_rsp,
+				     rsp),
+		.tlv_type	= 0x02,
+		.offset		= offsetof(struct ipa_filter_installed_notif_rsp,
+					   rsp),
+		.ei_array	= qmi_response_type_v01_ei,
+	},
+	{
+		.data_type	= QMI_EOTI,
+	},
+};
+
+/* QMI message structure definition for struct ipa_config_req */
+const struct qmi_elem_info ipa_config_req_ei[] = {
+	{
+		.data_type	= QMI_OPT_FLAG,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_config_req,
+				     peripheral_type_valid),
+		.tlv_type	= 0x10,
+		.offset		= offsetof(struct ipa_config_req,
+					   peripheral_type_valid),
+	},
+	{
+		.data_type	= QMI_SIGNED_4_BYTE_ENUM,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_config_req,
+				     peripheral_type),
+		.tlv_type	= 0x10,
+		.offset		= offsetof(struct ipa_config_req,
+					   peripheral_type),
+	},
+	{
+		.data_type	= QMI_EOTI,
+	},
+};
+
+/* QMI message structure definition for struct ipa_config_rsp */
+const struct qmi_elem_info ipa_config_rsp_ei[] = {
+	{
+		.data_type	= QMI_STRUCT,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_config_rsp,
+				     rsp),
+		.tlv_type	= 0x02,
+		.offset		= offsetof(struct ipa_config_rsp,
+					   rsp),
+		.ei_array	= qmi_response_type_v01_ei,
+	},
+	{
+		.data_type	= QMI_EOTI,
+	},
+};
