@@ -710,8 +710,7 @@ static void ipa_validate_build(void)
 	BUILD_BUG_ON(!GSI_CHANNEL_COUNT_MAX);
 	BUILD_BUG_ON(!GSI_EVT_RING_COUNT_MAX);
 
-	/* GSI hardware design limits */
-	BUILD_BUG_ON(GSI_CHANNEL_COUNT_MAX > 32);
+	/* GSI hardware design limit; the event ring masks are one word */
 	BUILD_BUG_ON(GSI_EVT_RING_COUNT_MAX > 31);
 
 	/* The number of TREs in a transaction is limited by the channel's

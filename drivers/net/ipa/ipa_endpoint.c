@@ -2141,7 +2141,7 @@ int ipa_endpoint_init(struct ipa *ipa, u32 count,
 		      const struct ipa_gsi_endpoint_data *data)
 {
 	enum ipa_endpoint_name name;
-	u32 filtered;
+	u64 filtered;
 
 	BUILD_BUG_ON(!IPA_REPLENISH_BATCH);
 
@@ -2171,7 +2171,7 @@ int ipa_endpoint_init(struct ipa *ipa, u32 count,
 		ipa_endpoint_init_one(ipa, name, data);
 
 		if (data->endpoint.filter_support)
-			filtered |= BIT(data->endpoint_id);
+			filtered |= BIT_ULL(data->endpoint_id);
 		if (data->ee_id == GSI_EE_MODEM && data->toward_ipa)
 			ipa->modem_tx_count++;
 	}
