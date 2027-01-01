@@ -42,7 +42,7 @@ struct ipa_mem_data;
  * - the microcontroller ring offset must be a multiple of 1024
  */
 
-/* The maximum allowed size for any memory region */
+/* The smallest size used for the buffer that zeroes memory regions */
 #define IPA_MEM_MAX	(2 * PAGE_SIZE)
 
 /* IPA-resident memory region ids */

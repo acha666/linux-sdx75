@@ -323,6 +323,7 @@ int ipa_mem_config(struct ipa *ipa)
 	struct device *dev = ipa->dev;
 	const struct ipa_mem *mem;
 	const struct reg *reg;
+	size_t zero_size;
 	dma_addr_t addr;
 	u32 mem_size;
 	void *virt;
@@ -353,13 +354,19 @@ int ipa_mem_config(struct ipa *ipa)
 	if (!ipa_mem_size_valid(ipa))
 		return -EINVAL;
 
-	/* Prealloc DMA memory for zeroing regions */
-	virt = dma_alloc_coherent(dev, IPA_MEM_MAX, &addr, GFP_KERNEL);
+	/* Prealloc DMA memory for zeroing regions.  A region is zeroed
+	 * with a single command, so the buffer must cover the largest one.
+	 */
+	zero_size = IPA_MEM_MAX;
+	for (i = 0; i < ipa->mem_count; i++)
+		zero_size = max_t(size_t, zero_size, ipa->mem[i].size);
+
+	virt = dma_alloc_coherent(dev, zero_size, &addr, GFP_KERNEL);
 	if (!virt)
 		return -ENOMEM;
 	ipa->zero_addr = addr;
 	ipa->zero_virt = virt;
-	ipa->zero_size = IPA_MEM_MAX;
+	ipa->zero_size = zero_size;
 
 	/* For each defined region, write "canary" values in the
 	 * space prior to the region's base address if indicated.
@@ -388,7 +395,7 @@ int ipa_mem_config(struct ipa *ipa)
 	return 0;
 
 err_dma_free:
-	dma_free_coherent(dev, IPA_MEM_MAX, ipa->zero_virt, ipa->zero_addr);
+	dma_free_coherent(dev, ipa->zero_size, ipa->zero_virt, ipa->zero_addr);
 
 	return -EINVAL;
 }
