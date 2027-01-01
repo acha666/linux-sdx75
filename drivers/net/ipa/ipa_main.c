@@ -5,6 +5,7 @@
  */
 
 #include <linux/bug.h>
+#include <linux/debugfs.h>
 #include <linux/firmware.h>
 #include <linux/io.h>
 #include <linux/module.h>
@@ -12,6 +13,7 @@
 #include <linux/of_reserved_mem.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
+#include <linux/seq_file.h>
 #include <linux/types.h>
 
 #include <linux/firmware/qcom/qcom_pas.h>
@@ -684,6 +686,10 @@ static const struct of_device_id ipa_match[] = {
 		.compatible	= "qcom,sm8550-ipa",
 		.data		= &ipa_data_v5_5,
 	},
+	{
+		.compatible	= "qcom,sdx75-ipa",
+		.data		= &ipa_data_v6_0,
+	},
 	{ },
 };
 MODULE_DEVICE_TABLE(of, ipa_match);
@@ -710,8 +716,7 @@ static void ipa_validate_build(void)
 	BUILD_BUG_ON(!GSI_CHANNEL_COUNT_MAX);
 	BUILD_BUG_ON(!GSI_EVT_RING_COUNT_MAX);
 
-	/* GSI hardware design limits */
-	BUILD_BUG_ON(GSI_CHANNEL_COUNT_MAX > 32);
+	/* GSI hardware design limit; the event ring masks are one word */
 	BUILD_BUG_ON(GSI_EVT_RING_COUNT_MAX > 31);
 
 	/* The number of TREs in a transaction is limited by the channel's
@@ -770,6 +775,101 @@ out_self:
 
 	return IPA_LOADER_DEFER;
 }
+
+/* Bring-up aid: the IPA registers, into @s or the log.  Registers that are
+ * only written are left out.  The caller sees to it that the hardware is
+ * powered.
+ */
+static void ipa_bringup_regs(struct ipa *ipa, struct seq_file *s)
+{
+	struct device *dev = ipa->dev;
+	char buf[768];
+	u32 endpoint_id;
+	u32 id;
+	u32 n;
+
+	for (id = 0; id < ipa->regs->reg_count; id++) {
+		const struct reg *reg = ipa->regs->reg[id];
+		u32 count = 1;
+
+		if (!reg)
+			continue;
+		if (id >= ENDP_INIT_CTRL && id <= ENDP_ROUTER_CACHE_CFG)
+			continue;	/* Per endpoint, below */
+
+		switch (id) {
+		case FILT_ROUT_HASH_FLUSH:
+		case FILT_ROUT_CACHE_FLUSH:
+		case AGGR_FORCE_CLOSE:
+		case IPA_IRQ_CLR:
+		case IPA_IRQ_UC:
+		case IRQ_SUSPEND_CLR:
+			continue;	/* Written, not read */
+		case STATE_AGGR_ACTIVE:
+		case IRQ_SUSPEND_INFO:
+		case IRQ_SUSPEND_EN:
+			count = DIV_ROUND_UP(ipa->endpoint_count, 32);
+			break;
+		default:
+			if (reg->stride)	/* A resource register */
+				count = IPA_RESOURCE_GROUP_MAX;
+			break;
+		}
+
+		for (n = 0; n < count; n++)
+			bringup_line(dev, s, "ipa %s[%u] = 0x%08x",
+				     reg->name, n,
+				     ioread32(ipa->reg_virt +
+					      reg_n_offset(reg, n)));
+	}
+
+	/* The endpoints, the modem's too; those with nothing set are left
+	 * out
+	 */
+	for (endpoint_id = 0; endpoint_id < ipa->endpoint_count; endpoint_id++) {
+		bool any = false;
+		int len = 0;
+
+		for (id = ENDP_INIT_CTRL; id <= ENDP_ROUTER_CACHE_CFG; id++) {
+			const struct reg *reg = ipa->regs->reg[id];
+			u32 val;
+
+			if (!reg)
+				continue;
+			val = ioread32(ipa->reg_virt +
+				       reg_n_offset(reg, endpoint_id));
+			if (val)
+				any = true;
+			len += scnprintf(buf + len, sizeof(buf) - len,
+					 " %s=0x%x", reg->name, val);
+		}
+		if (any)
+			bringup_line(dev, s, "ipa endpoint %u:%s",
+				     endpoint_id, buf);
+	}
+}
+
+/* Bring-up aid: /sys/kernel/debug/ipa-bringup/regs */
+static int ipa_bringup_regs_show(struct seq_file *s, void *unused)
+{
+	struct ipa *ipa = s->private;
+	struct device *dev = ipa->dev;
+	int ret;
+
+	ret = pm_runtime_resume_and_get(dev);
+	if (ret < 0) {
+		seq_printf(s, "cannot power the IPA: %d\n", ret);
+		return 0;
+	}
+
+	ipa_bringup_regs(ipa, s);
+	gsi_bringup_regs(&ipa->gsi, s);
+
+	(void)pm_runtime_put_autosuspend(dev);
+
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(ipa_bringup_regs);
 
 /**
  * ipa_probe() - IPA platform driver probe function
@@ -873,7 +973,8 @@ static int ipa_probe(struct platform_device *pdev)
 		goto err_mem_exit;
 
 	/* Result is a non-zero mask of endpoints that support filtering */
-	ret = ipa_endpoint_init(ipa, data->endpoint_count, data->endpoint_data);
+	ret = ipa_endpoint_init(ipa, data->endpoint_count, data->endpoint_data,
+				data->filter_extra);
 	if (ret)
 		goto err_gsi_exit;
 
@@ -914,11 +1015,26 @@ static int ipa_probe(struct platform_device *pdev)
 	if (ret)
 		goto err_deconfig;
 done:
+	/* Bring-up aid; the directory is made and removed with the GSI */
+	{
+		struct dentry *dir = debugfs_lookup("ipa-bringup", NULL);
+
+		if (dir) {
+			debugfs_create_file("regs", 0400, dir, ipa,
+					    &ipa_bringup_regs_fops);
+			dput(dir);
+		}
+	}
+
 	(void)pm_runtime_put_autosuspend(dev);
 
 	return 0;
 
 err_deconfig:
+	/* Bring-up aid: what the failure left behind, while it is there */
+	dev_info(dev, "bring-up: the registers after the failure (%d)\n", ret);
+	ipa_bringup_regs(ipa, NULL);
+	gsi_bringup_regs(&ipa->gsi, NULL);
 	ipa_deconfig(ipa);
 err_power_put:
 	pm_runtime_put_noidle(dev);

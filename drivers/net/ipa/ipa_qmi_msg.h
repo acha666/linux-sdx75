@@ -18,6 +18,9 @@
 #define IPA_QMI_INDICATION_REGISTER	0x20	/* modem -> AP request */
 #define IPA_QMI_INIT_DRIVER		0x21	/* AP -> modem request */
 #define IPA_QMI_INIT_COMPLETE		0x22	/* AP -> modem indication */
+#define IPA_QMI_INSTALL_FILTER_RULE	0x23	/* modem -> AP request */
+#define IPA_QMI_FILTER_INSTALLED_NOTIF	0x24	/* modem -> AP request */
+#define IPA_QMI_CONFIG			0x27	/* modem -> AP request */
 #define IPA_QMI_DRIVER_INIT_COMPLETE	0x35	/* modem -> AP request */
 
 /* The maximum size required for message types.  These sizes include
@@ -27,15 +30,21 @@
  */
 #define IPA_QMI_INDICATION_REGISTER_REQ_SZ	20	/* -> server handle */
 #define IPA_QMI_INDICATION_REGISTER_RSP_SZ	7	/* <- server handle */
-#define IPA_QMI_INIT_DRIVER_REQ_SZ		162	/* client handle -> */
-#define IPA_QMI_INIT_DRIVER_RSP_SZ		25	/* client handle <- */
+#define IPA_QMI_INIT_DRIVER_REQ_SZ		202	/* client handle -> */
+#define IPA_QMI_INIT_DRIVER_RSP_SZ		32	/* client handle <- */
 #define IPA_QMI_INIT_COMPLETE_IND_SZ		7	/* <- server handle */
+#define IPA_QMI_INSTALL_FILTER_RULE_REQ_SZ	33705	/* -> server handle */
+#define IPA_QMI_INSTALL_FILTER_RULE_RSP_SZ	267	/* <- server handle */
+#define IPA_QMI_FILTER_INSTALLED_NOTIF_REQ_SZ	1899	/* -> server handle */
+#define IPA_QMI_FILTER_INSTALLED_NOTIF_RSP_SZ	7	/* <- server handle */
+#define IPA_QMI_CONFIG_REQ_SZ			102	/* -> server handle */
+#define IPA_QMI_CONFIG_RSP_SZ			7	/* <- server handle */
 #define IPA_QMI_DRIVER_INIT_COMPLETE_REQ_SZ	4	/* -> server handle */
 #define IPA_QMI_DRIVER_INIT_COMPLETE_RSP_SZ	7	/* <- server handle */
 
 /* Maximum size of messages we expect the AP to receive (max of above) */
-#define IPA_QMI_SERVER_MAX_RCV_SZ		8
-#define IPA_QMI_CLIENT_MAX_RCV_SZ		25
+#define IPA_QMI_SERVER_MAX_RCV_SZ		33705
+#define IPA_QMI_CLIENT_MAX_RCV_SZ		32
 
 /* Request message for the IPA_QMI_INDICATION_REGISTER request */
 struct ipa_indication_register_req {
@@ -117,6 +126,18 @@ struct ipa_mem_array {
 struct ipa_mem_range {
 	u32 start;
 	u32 size;
+};
+
+/* This defines where the modem's filter and route statistics are.  The
+ * statistics region holds an array of counters; the start is the offset
+ * of that region, and the two index values give the first and the last
+ * counter the modem uses.  The size is that of the modem's counters.
+ */
+struct ipa_filter_stats_info {
+	u32 start;
+	u32 size;
+	u8 start_index;
+	u8 end_index;
 };
 
 /* The message for the IPA_QMI_INIT_DRIVER request contains information
@@ -216,6 +237,31 @@ struct ipa_init_modem_driver_req {
 	u32			hw_stats_drop_base_addr;
 	u8			hw_stats_drop_size_valid;
 	u32			hw_stats_drop_size;
+
+	/* The modem's counters in the filter and route statistics region.
+	 * (IPA v6.0 and above)
+	 */
+	u8			hw_filter_stats_info_valid;
+	struct ipa_filter_stats_info hw_filter_stats_info;
+
+	/* The size of the SMEM item shared with the modem.  The start
+	 * value is not used.  (IPA v6.0 and above)
+	 */
+	u8			smem_info_valid;
+	struct ipa_mem_range	smem_info;
+
+	/* The part of that SMEM item set aside for statistics the AP
+	 * keeps about its peripherals.  The start value is a physical
+	 * address here.  (IPA v6.0 and above)
+	 */
+	u8			per_stats_smem_info_valid;
+	struct ipa_mem_range	per_stats_smem_info;
+
+	/* The first rule ID the modem uses for the filter rules it
+	 * defines.  (IPA v6.0 and above)
+	 */
+	u8			filter_start_id_valid;
+	u16			filter_start_id;
 };
 
 /* The response to a IPA_QMI_INIT_DRIVER request begins with a standard
@@ -245,6 +291,89 @@ struct ipa_init_modem_driver_rsp {
 	 */
 	u8				modem_driver_init_pending_valid;
 	u8				modem_driver_init_pending;
+
+	/* The first filter rule ID the modem will use. */
+	u8				filter_start_id_valid;
+	u16				filter_start_id;
+};
+
+/* The most filter rules a single message refers to */
+#define IPA_QMI_FILTER_COUNT_MAX	64
+
+/* The size of a filter specification, up to its rule ID */
+#define IPA_QMI_FILTER_SPEC_RULE_SIZE	168
+
+/* A filter rule defined by the modem.  All that is wanted here is the ID
+ * the modem gave the rule.  The rest (the IP version, the rule, the action
+ * taken, a routing table index and a mux ID) is not decoded; its size is
+ * fixed, so it is carried as that many bytes.
+ */
+struct ipa_filter_spec {
+	u8 rule[IPA_QMI_FILTER_SPEC_RULE_SIZE];
+	u32 rule_id;
+	u8 hashable;
+};
+
+/* Request message for the IPA_QMI_INSTALL_FILTER_RULE request.  The modem
+ * lists the filter rules to apply to what the AP sends it, in one of two
+ * lists whose entries are laid out the same way.  Whatever else the
+ * request holds is ignored.
+ */
+struct ipa_install_filter_rule_req {
+	u8 filter_spec_ex_list_valid;
+	u32 filter_spec_ex_list_len;
+	struct ipa_filter_spec filter_spec_ex_list[IPA_QMI_FILTER_COUNT_MAX];
+	u8 filter_spec_ex2_list_valid;
+	u32 filter_spec_ex2_list_len;
+	struct ipa_filter_spec filter_spec_ex2_list[IPA_QMI_FILTER_COUNT_MAX];
+};
+
+/* The response to a IPA_QMI_INSTALL_FILTER_RULE request has a standard
+ * QMI response, then the IDs of the rules that were accepted.
+ */
+struct ipa_install_filter_rule_rsp {
+	struct qmi_response_type_v01 rsp;
+	u8 rule_id_valid;
+	u32 rule_id_len;
+	u32 rule_id[IPA_QMI_FILTER_COUNT_MAX];
+};
+
+/* The position in a filter table of a rule the modem installed */
+struct ipa_filter_index {
+	u32 handle;
+	u32 index;
+};
+
+/* Request message for the IPA_QMI_FILTER_INSTALLED_NOTIF request.  Only
+ * the fields the modem always sends are defined.
+ */
+struct ipa_filter_installed_notif_req {
+	u32 source_pipe_index;
+	u16 install_status;
+	u32 filter_index_list_len;
+	struct ipa_filter_index filter_index_list[IPA_QMI_FILTER_COUNT_MAX];
+};
+
+/* The response to a IPA_QMI_FILTER_INSTALLED_NOTIF request consists only
+ * of a standard QMI response.
+ */
+struct ipa_filter_installed_notif_rsp {
+	struct qmi_response_type_v01 rsp;
+};
+
+/* Request message for the IPA_QMI_CONFIG request.  Only the first of its
+ * fields is defined; all of them are optional.
+ */
+struct ipa_config_req {
+	u8 peripheral_type_valid;
+	u32 peripheral_type;
+};
+
+/* The response to a IPA_QMI_CONFIG request consists only of a standard
+ * QMI response.
+ */
+struct ipa_config_rsp {
+	struct qmi_response_type_v01 rsp;
 };
 
 /* Message structure definitions defined in "ipa_qmi_msg.c" */
@@ -255,5 +384,11 @@ extern const struct qmi_elem_info ipa_driver_init_complete_rsp_ei[];
 extern const struct qmi_elem_info ipa_init_complete_ind_ei[];
 extern const struct qmi_elem_info ipa_init_modem_driver_req_ei[];
 extern const struct qmi_elem_info ipa_init_modem_driver_rsp_ei[];
+extern const struct qmi_elem_info ipa_install_filter_rule_req_ei[];
+extern const struct qmi_elem_info ipa_install_filter_rule_rsp_ei[];
+extern const struct qmi_elem_info ipa_filter_installed_notif_req_ei[];
+extern const struct qmi_elem_info ipa_filter_installed_notif_rsp_ei[];
+extern const struct qmi_elem_info ipa_config_req_ei[];
+extern const struct qmi_elem_info ipa_config_rsp_ei[];
 
 #endif /* !_IPA_QMI_MSG_H_ */

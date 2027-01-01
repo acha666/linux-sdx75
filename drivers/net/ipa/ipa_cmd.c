@@ -122,6 +122,9 @@ struct ipa_cmd_hw_dma_mem_mem {
 
 /* Field masks for ipa_cmd_hw_dma_mem_mem structure fields */
 #define DMA_SHARED_MEM_FLAGS_DIRECTION_FMASK		GENMASK(0, 0)
+/* For IPA v6.0+ the local address has four more bits, ahead of the direction */
+#define DMA_SHARED_MEM_FLAGS_ADDR_HIGH_FMASK		GENMASK(3, 0)
+#define DMA_SHARED_MEM_FLAGS_DIRECTION_V6_0_FMASK	GENMASK(4, 4)
 /* The next two fields are not present for IPA v4.0+ */
 #define DMA_SHARED_MEM_FLAGS_SKIP_CLEAR_FMASK		GENMASK(1, 1)
 #define DMA_SHARED_MEM_FLAGS_CLEAR_OPTIONS_FMASK	GENMASK(3, 2)
@@ -168,6 +171,25 @@ static void ipa_cmd_validate_build(void)
 	BUILD_BUG_ON(IPA_ENDPOINT_MAX - 1 > U8_MAX);
 }
 
+/* IPA v6.0+ takes addresses in IPA-local memory in units of 8 bytes */
+static u32 ipa_cmd_local_addr_shift(struct ipa *ipa)
+{
+	return ipa->version < IPA_VERSION_6_0 ? 0 : 3;
+}
+
+/* Is the address in IPA-local memory one an immediate command can hold? */
+static bool ipa_cmd_local_addr_valid(struct ipa *ipa, u32 offset,
+				     u32 field_max)
+{
+	u32 shift = ipa_cmd_local_addr_shift(ipa);
+	u32 offset_max = field_max << shift;
+
+	if (offset > offset_max || ipa->mem_offset > offset_max - offset)
+		return false;
+
+	return !((ipa->mem_offset + offset) & (BIT(shift) - 1));
+}
+
 /* Validate a memory region holding a table */
 bool ipa_cmd_table_init_valid(struct ipa *ipa, const struct ipa_mem *mem,
 			      bool route)
@@ -190,8 +212,7 @@ bool ipa_cmd_table_init_valid(struct ipa *ipa, const struct ipa_mem *mem,
 	}
 
 	/* Offset must fit in the immediate command field that holds it */
-	if (mem->offset > offset_max ||
-	    ipa->mem_offset > offset_max - mem->offset) {
+	if (!ipa_cmd_local_addr_valid(ipa, mem->offset, offset_max)) {
 		dev_err(dev, "%s table region offset too large\n", table);
 		dev_err(dev, "    (0x%04x + 0x%04x > 0x%04x)\n",
 			ipa->mem_offset, mem->offset, offset_max);
@@ -228,7 +249,7 @@ static bool ipa_cmd_header_init_local_valid(struct ipa *ipa)
 	size = mem->size;
 
 	/* Make sure the offset fits in the IPA command */
-	if (offset > offset_max || ipa->mem_offset > offset_max - offset) {
+	if (!ipa_cmd_local_addr_valid(ipa, offset, offset_max)) {
 		dev_err(dev, "header table region offset too large\n");
 		dev_err(dev, "    (0x%04x + 0x%04x > 0x%04x)\n",
 			ipa->mem_offset, offset, offset_max);
@@ -371,6 +392,7 @@ void ipa_cmd_table_init_add(struct gsi_trans *trans,
 
 	/* Record the non-hash table offset and size */
 	offset += ipa->mem_offset;
+	offset >>= ipa_cmd_local_addr_shift(ipa);
 	val = u64_encode_bits(offset, IP_FLTRT_FLAGS_NHASH_ADDR_FMASK);
 	val |= u64_encode_bits(size, IP_FLTRT_FLAGS_NHASH_SIZE_FMASK);
 
@@ -378,6 +400,7 @@ void ipa_cmd_table_init_add(struct gsi_trans *trans,
 	if (hash_size) {
 		/* Record the hash table offset and size */
 		hash_offset += ipa->mem_offset;
+		hash_offset >>= ipa_cmd_local_addr_shift(ipa);
 		val |= u64_encode_bits(hash_offset,
 				       IP_FLTRT_FLAGS_HASH_ADDR_FMASK);
 		val |= u64_encode_bits(hash_size,
@@ -409,6 +432,7 @@ void ipa_cmd_hdr_init_local_add(struct gsi_trans *trans, u32 offset, u16 size,
 	u32 flags;
 
 	offset += ipa->mem_offset;
+	offset >>= ipa_cmd_local_addr_shift(ipa);
 
 	/* With this command we tell the IPA where in its local memory the
 	 * header tables reside.  The content of the buffer provided is
@@ -517,12 +541,16 @@ void ipa_cmd_dma_shared_mem_add(struct gsi_trans *trans, u32 offset, u16 size,
 	struct ipa_cmd_hw_dma_mem_mem *payload;
 	union ipa_cmd_payload *cmd_payload;
 	dma_addr_t payload_addr;
+	u32 offset_max;
 	u16 flags;
 
-	/* size and offset must fit in 16 bit fields */
+	/* The local address has 16 bits, or 20 starting at IPA v6.0 */
+	offset_max = ipa->version < IPA_VERSION_6_0 ? U16_MAX : GENMASK(19, 0);
+
+	/* size and offset must fit in the fields that hold them */
 	WARN_ON(!size);
 	WARN_ON(size > U16_MAX);
-	WARN_ON(offset > U16_MAX || ipa->mem_offset > U16_MAX - offset);
+	WARN_ON(offset > offset_max || ipa->mem_offset > offset_max - offset);
 
 	offset += ipa->mem_offset;
 
@@ -533,7 +561,7 @@ void ipa_cmd_dma_shared_mem_add(struct gsi_trans *trans, u32 offset, u16 size,
 	 * never needed for current code, so it's 0 regardless of version.
 	 */
 	payload->size = cpu_to_le16(size);
-	payload->local_addr = cpu_to_le16(offset);
+	payload->local_addr = cpu_to_le16(offset & U16_MAX);
 	/* payload->flags:
 	 *   direction:		0 = write to IPA, 1 read from IPA
 	 * Starting at v4.0 these are reserved; either way, all zero:
@@ -541,8 +569,16 @@ void ipa_cmd_dma_shared_mem_add(struct gsi_trans *trans, u32 offset, u16 size,
 	 *   clear_options:	0 = pipeline_clear_hps
 	 * Instead, for v4.0+ these are encoded in the opcode.  But again
 	 * since both values are 0 we won't bother OR'ing them in.
+	 * Starting at v6.0 the low bits hold the top of the local address.
 	 */
-	flags = toward_ipa ? 0 : DMA_SHARED_MEM_FLAGS_DIRECTION_FMASK;
+	if (ipa->version < IPA_VERSION_6_0) {
+		flags = toward_ipa ? 0 : DMA_SHARED_MEM_FLAGS_DIRECTION_FMASK;
+	} else {
+		flags = u16_encode_bits(offset >> 16,
+					DMA_SHARED_MEM_FLAGS_ADDR_HIGH_FMASK);
+		if (!toward_ipa)
+			flags |= DMA_SHARED_MEM_FLAGS_DIRECTION_V6_0_FMASK;
+	}
 	payload->flags = cpu_to_le16(flags);
 	payload->system_addr = cpu_to_le64(addr);
 
@@ -616,7 +652,10 @@ u32 ipa_cmd_pipeline_clear_count(void)
 
 void ipa_cmd_pipeline_clear_wait(struct ipa *ipa)
 {
-	wait_for_completion(&ipa->completion);
+	/* Bring-up aid: do not wait forever, see gsi_trans_commit_wait() */
+	if (!wait_for_completion_timeout(&ipa->completion, 5 * HZ))
+		dev_err(ipa->dev,
+			"bring-up: pipeline not clear after 5 s, going on\n");
 }
 
 /* Allocate a transaction for the command TX endpoint */

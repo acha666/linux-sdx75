@@ -4,7 +4,11 @@
  * Copyright (C) 2018-2024 Linaro Ltd.
  */
 
+#define DEBUG		/* Bring-up aid: print the dev_dbg() messages */
+
+#include <linux/limits.h>
 #include <linux/qrtr.h>
+#include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/types.h>
 
@@ -76,6 +80,17 @@
 
 #define QMI_INIT_DRIVER_TIMEOUT		60000	/* A minute in milliseconds */
 
+/* The modem's share of the filter and route statistics counters */
+#define IPA_QMI_FILTER_STATS_START	128	/* Index of its first counter */
+#define IPA_QMI_FILTER_STATS_COUNT	52
+#define IPA_QMI_FILTER_STATS_SIZE	16	/* Bytes per counter */
+
+/* Size of the statistics area at the start of the SMEM item */
+#define IPA_QMI_PER_STATS_SIZE		2048
+
+/* The first rule ID the modem is to use for its filter rules */
+#define IPA_QMI_FILTER_START_ID		0x300
+
 /* Send an INIT_COMPLETE indication message to the modem */
 static void ipa_server_init_complete(struct ipa_qmi *ipa_qmi)
 {
@@ -96,6 +111,7 @@ static void ipa_server_init_complete(struct ipa_qmi *ipa_qmi)
 			"error %d sending init complete indication\n", ret);
 	else
 		ipa_qmi->indication_sent = true;
+	dev_info(ipa->dev, "bring-up: init complete indication: %d\n", ret);
 }
 
 /* If requested (and not already sent) send the INIT_COMPLETE indication */
@@ -143,6 +159,7 @@ static void ipa_qmi_ready(struct ipa_qmi *ipa_qmi)
 	/* We're ready.  Start up normal operation */
 	ipa = container_of(ipa_qmi, struct ipa, qmi);
 	ret = ipa_modem_start(ipa);
+	dev_info(ipa->dev, "bring-up: modem network device: %d\n", ret);
 	if (ret)
 		dev_err(ipa->dev, "error %d starting modem\n", ret);
 }
@@ -191,6 +208,7 @@ static void ipa_server_indication_register(struct qmi_handle *qmi,
 	ret = qmi_send_response(qmi, sq, txn, IPA_QMI_INDICATION_REGISTER,
 				IPA_QMI_INDICATION_REGISTER_RSP_SZ,
 				ipa_indication_register_rsp_ei, &rsp);
+	dev_info(ipa->dev, "bring-up: indication register request: %d\n", ret);
 	if (!ret) {
 		ipa_qmi->indication_requested = true;
 		ipa_qmi_ready(ipa_qmi);		/* We might be ready now */
@@ -220,6 +238,7 @@ static void ipa_server_driver_init_complete(struct qmi_handle *qmi,
 	ret = qmi_send_response(qmi, sq, txn, IPA_QMI_DRIVER_INIT_COMPLETE,
 				IPA_QMI_DRIVER_INIT_COMPLETE_RSP_SZ,
 				ipa_driver_init_complete_rsp_ei, &rsp);
+	dev_info(ipa->dev, "bring-up: driver init complete request: %d\n", ret);
 	if (!ret) {
 		ipa_qmi->uc_ready = true;
 		ipa_qmi_ready(ipa_qmi);		/* We might be ready now */
@@ -229,7 +248,136 @@ static void ipa_server_driver_init_complete(struct qmi_handle *qmi,
 	}
 }
 
-/* The server handles two request message types sent by the modem. */
+/* Respond to an INSTALL_FILTER_RULE request message from the modem.
+ *
+ * The request lists the filter rules the modem wants applied to the data
+ * the AP sends it.  On the IPA v6.0 SoC supported so far (SDX75) the modem
+ * programs those rules into the filter tables itself, for the AP's
+ * endpoint as for its own, so the AP has nothing to install.  The modem
+ * still wants the rules acknowledged, by their IDs if it sent them in the
+ * first of its two lists.  Qualcomm's driver ignores a request that does
+ * not use exactly one of the two lists, and so do we.
+ */
+static void ipa_server_install_filter_rule(struct qmi_handle *qmi,
+					   struct sockaddr_qrtr *sq,
+					   struct qmi_txn *txn,
+					   const void *decoded)
+{
+	const struct ipa_install_filter_rule_req *req = decoded;
+	struct ipa_install_filter_rule_rsp *rsp;
+	struct ipa_qmi *ipa_qmi;
+	struct ipa *ipa;
+	u32 count;
+	int ret;
+	u32 i;
+
+	ipa_qmi = container_of(qmi, struct ipa_qmi, server_handle);
+	ipa = container_of(ipa_qmi, struct ipa, qmi);
+
+	/* Earlier versions expect the AP to install the rules */
+	if (ipa->version < IPA_VERSION_6_0)
+		return;
+
+	if (!req->filter_spec_ex_list_valid == !req->filter_spec_ex2_list_valid) {
+		dev_warn(ipa->dev, "ignoring filter rule request (%u %u)\n",
+			 req->filter_spec_ex_list_valid,
+			 req->filter_spec_ex2_list_valid);
+		return;
+	}
+
+	rsp = kzalloc_obj(*rsp);
+	if (!rsp)
+		return;
+
+	rsp->rsp.result = QMI_RESULT_SUCCESS_V01;
+	rsp->rsp.error = QMI_ERR_NONE_V01;
+
+	if (req->filter_spec_ex_list_valid) {
+		count = req->filter_spec_ex_list_len;
+		for (i = 0; i < count; i++)
+			rsp->rule_id[i] = req->filter_spec_ex_list[i].rule_id;
+		rsp->rule_id_len = count;
+		rsp->rule_id_valid = 1;
+	} else {
+		count = req->filter_spec_ex2_list_len;
+	}
+
+	ret = qmi_send_response(qmi, sq, txn, IPA_QMI_INSTALL_FILTER_RULE,
+				IPA_QMI_INSTALL_FILTER_RULE_RSP_SZ,
+				ipa_install_filter_rule_rsp_ei, rsp);
+	if (ret)
+		dev_err(ipa->dev,
+			"error %d sending install filter rule response\n", ret);
+	else
+		dev_dbg(ipa->dev, "acknowledged %u modem filter rules\n",
+			count);
+
+	kfree(rsp);
+}
+
+/* Respond to a FILTER_INSTALLED_NOTIF request message from the modem,
+ * which tells us about filter rules it has installed.
+ */
+static void ipa_server_filter_installed_notif(struct qmi_handle *qmi,
+					      struct sockaddr_qrtr *sq,
+					      struct qmi_txn *txn,
+					      const void *decoded)
+{
+	const struct ipa_filter_installed_notif_req *req = decoded;
+	struct ipa_filter_installed_notif_rsp rsp = { };
+	struct ipa_qmi *ipa_qmi;
+	struct ipa *ipa;
+	int ret;
+
+	ipa_qmi = container_of(qmi, struct ipa_qmi, server_handle);
+	ipa = container_of(ipa_qmi, struct ipa, qmi);
+
+	if (ipa->version < IPA_VERSION_6_0)
+		return;
+
+	rsp.rsp.result = QMI_RESULT_SUCCESS_V01;
+	rsp.rsp.error = QMI_ERR_NONE_V01;
+
+	ret = qmi_send_response(qmi, sq, txn, IPA_QMI_FILTER_INSTALLED_NOTIF,
+				IPA_QMI_FILTER_INSTALLED_NOTIF_RSP_SZ,
+				ipa_filter_installed_notif_rsp_ei, &rsp);
+	if (ret)
+		dev_err(ipa->dev,
+			"error %d sending filter installed response\n", ret);
+	else
+		dev_dbg(ipa->dev,
+			"modem installed %u filter rules, endpoint %u status %u\n",
+			req->filter_index_list_len, req->source_pipe_index,
+			req->install_status);
+}
+
+/* Respond to a CONFIG request message from the modem.  What it holds is
+ * of use to a peripheral attached with MHI; there is nothing to do.
+ */
+static void ipa_server_config(struct qmi_handle *qmi, struct sockaddr_qrtr *sq,
+			      struct qmi_txn *txn, const void *decoded)
+{
+	struct ipa_config_rsp rsp = { };
+	struct ipa_qmi *ipa_qmi;
+	struct ipa *ipa;
+	int ret;
+
+	ipa_qmi = container_of(qmi, struct ipa_qmi, server_handle);
+	ipa = container_of(ipa_qmi, struct ipa, qmi);
+
+	if (ipa->version < IPA_VERSION_6_0)
+		return;
+
+	rsp.rsp.result = QMI_RESULT_SUCCESS_V01;
+	rsp.rsp.error = QMI_ERR_NONE_V01;
+
+	ret = qmi_send_response(qmi, sq, txn, IPA_QMI_CONFIG,
+				IPA_QMI_CONFIG_RSP_SZ, ipa_config_rsp_ei, &rsp);
+	if (ret)
+		dev_err(ipa->dev, "error %d sending config response\n", ret);
+}
+
+/* The server handles these request message types sent by the modem. */
 static const struct qmi_msg_handler ipa_server_msg_handlers[] = {
 	{
 		.type		= QMI_REQUEST,
@@ -244,6 +392,27 @@ static const struct qmi_msg_handler ipa_server_msg_handlers[] = {
 		.ei		= ipa_driver_init_complete_req_ei,
 		.decoded_size	= IPA_QMI_DRIVER_INIT_COMPLETE_REQ_SZ,
 		.fn		= ipa_server_driver_init_complete,
+	},
+	{
+		.type		= QMI_REQUEST,
+		.msg_id		= IPA_QMI_INSTALL_FILTER_RULE,
+		.ei		= ipa_install_filter_rule_req_ei,
+		.decoded_size	= sizeof(struct ipa_install_filter_rule_req),
+		.fn		= ipa_server_install_filter_rule,
+	},
+	{
+		.type		= QMI_REQUEST,
+		.msg_id		= IPA_QMI_FILTER_INSTALLED_NOTIF,
+		.ei		= ipa_filter_installed_notif_req_ei,
+		.decoded_size	= sizeof(struct ipa_filter_installed_notif_req),
+		.fn		= ipa_server_filter_installed_notif,
+	},
+	{
+		.type		= QMI_REQUEST,
+		.msg_id		= IPA_QMI_CONFIG,
+		.ei		= ipa_config_req_ei,
+		.decoded_size	= sizeof(struct ipa_config_req),
+		.fn		= ipa_server_config,
 	},
 	{ },
 };
@@ -268,6 +437,46 @@ static const struct qmi_msg_handler ipa_client_msg_handlers[] = {
 	},
 	{ },
 };
+
+/* Fill in what only IPA v6.0+ reports in an init modem driver request */
+static void init_modem_driver_req_v6_0(struct ipa *ipa,
+				       struct ipa_init_modem_driver_req *req)
+{
+	const struct ipa_mem *mem;
+
+	/* Unlike the others, this offset is relative to the start of IPA
+	 * local memory; ipa->mem_offset is not added.
+	 */
+	mem = ipa_mem_find(ipa, IPA_MEM_STATS_FILTER_ROUTE);
+	if (mem && mem->size) {
+		struct ipa_filter_stats_info *info;
+
+		info = &req->hw_filter_stats_info;
+		info->start = mem->offset;
+		info->size = IPA_QMI_FILTER_STATS_COUNT *
+				IPA_QMI_FILTER_STATS_SIZE;
+		info->start_index = IPA_QMI_FILTER_STATS_START;
+		info->end_index = IPA_QMI_FILTER_STATS_START +
+					IPA_QMI_FILTER_STATS_COUNT - 1;
+		req->hw_filter_stats_info_valid = 1;
+	}
+
+	/* The SMEM item starts with an area for statistics about the AP's
+	 * peripherals, which we leave zeroed.  The modem wants to know
+	 * where that is, and how big the whole item is.
+	 */
+	if (ipa->smem_item_size && ipa->smem_item_addr <= U32_MAX) {
+		req->smem_info.size = ipa->smem_item_size;
+		req->smem_info_valid = 1;
+
+		req->per_stats_smem_info.start = ipa->smem_item_addr;
+		req->per_stats_smem_info.size = IPA_QMI_PER_STATS_SIZE;
+		req->per_stats_smem_info_valid = 1;
+	}
+
+	req->filter_start_id = IPA_QMI_FILTER_START_ID;
+	req->filter_start_id_valid = 1;
+}
 
 /* Return a pointer to an init modem driver request structure, which contains
  * configuration parameters for the modem.  The modem may be started multiple
@@ -380,7 +589,7 @@ init_modem_driver_req(struct ipa_qmi *ipa_qmi)
 			req.hw_stats_quota_base_addr =
 				ipa->mem_offset + mem->offset;
 			req.hw_stats_quota_size_valid = 1;
-			req.hw_stats_quota_size = ipa->mem_offset + mem->size;
+			req.hw_stats_quota_size = mem->size;
 		}
 
 		/* If the DROP stats region is defined, include it */
@@ -390,9 +599,13 @@ init_modem_driver_req(struct ipa_qmi *ipa_qmi)
 			req.hw_stats_drop_base_addr =
 				ipa->mem_offset + mem->offset;
 			req.hw_stats_drop_size_valid = 1;
-			req.hw_stats_drop_size = ipa->mem_offset + mem->size;
+			req.hw_stats_drop_size = mem->size;
 		}
 	}
+
+	/* The modem is told more starting with IPA v6.0 */
+	if (ipa->version >= IPA_VERSION_6_0)
+		init_modem_driver_req_v6_0(ipa, &req);
 
 	return &req;
 }
@@ -431,6 +644,7 @@ static void ipa_client_init_driver_work(struct work_struct *work)
 	else if ((ret = qmi_txn_wait(&txn, timeout)))
 		dev_err(dev, "error %d awaiting init driver response\n", ret);
 
+	dev_info(dev, "bring-up: init driver request: %d\n", ret);
 	if (!ret) {
 		ipa_qmi->modem_ready = true;
 		ipa_qmi_ready(ipa_qmi);		/* We might be ready now */
@@ -476,7 +690,8 @@ int ipa_qmi_setup(struct ipa *ipa)
 	 * request on the first modem boot.  It also receives the
 	 * INDICATION_REGISTER request on the first boot and (optionally)
 	 * subsequent boots.  The INIT_COMPLETE indication message is
-	 * sent over the server handle if requested.
+	 * sent over the server handle if requested.  Starting with IPA
+	 * v6.0 it also answers what the modem says about filter rules.
 	 */
 	ret = qmi_handle_init(&ipa_qmi->server_handle,
 			      IPA_QMI_SERVER_MAX_RCV_SZ, &ipa_server_ops,

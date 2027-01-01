@@ -80,6 +80,11 @@ enum ipa_reg_id {
 	DST_RSRC_GRP_23_RSRC_TYPE,
 	DST_RSRC_GRP_45_RSRC_TYPE,	/* Not IPA v3.5+; IPA v4.5, IPA v5.0 */
 	DST_RSRC_GRP_67_RSRC_TYPE,		/* Not IPA v3.5+; IPA v5.0 */
+	SRC_RSRC_TYPE_01_RSRC_GRP,			/* IPA v6.0+ */
+	SRC_RSRC_TYPE_23_RSRC_GRP,			/* IPA v6.0+ */
+	SRC_RSRC_TYPE_45_RSRC_GRP,			/* IPA v6.0+ */
+	DST_RSRC_TYPE_01_RSRC_GRP,			/* IPA v6.0+ */
+	DST_RSRC_TYPE_23_RSRC_GRP,			/* IPA v6.0+ */
 	ENDP_INIT_CTRL,		/* Not IPA v4.2+ for TX, not IPA v4.0+ for RX */
 	ENDP_INIT_CFG,
 	ENDP_INIT_NAT,			/* TX only */
@@ -93,6 +98,7 @@ enum ipa_reg_id {
 	ENDP_INIT_DEAGGR,		/* TX only */
 	ENDP_INIT_RSRC_GRP,
 	ENDP_INIT_SEQ,			/* TX only */
+	ENDP_INIT_DRBIP_CFG,		/* TX only */	/* IPA v6.0+ */
 	ENDP_STATUS,
 	ENDP_FILTER_ROUTER_HSH_CFG,			/* Not IPA v4.2 */
 	ENDP_FILTER_CACHE_CFG,				/* IPA v5.0+ */
@@ -307,7 +313,8 @@ enum ipa_pulse_gran {
 	IPA_GRAN_655350_US			= 0x7,
 };
 
-/* {SRC,DST}_RSRC_GRP_{01,23,45,67}_RSRC_TYPE registers */
+/* {SRC,DST}_RSRC_GRP_{01,23,45,67}_RSRC_TYPE registers (not IPA v6.0+) */
+/* {SRC,DST}_RSRC_TYPE_{01,23,45}_RSRC_GRP registers (IPA v6.0+) */
 enum ipa_reg_rsrc_grp_rsrc_type_field_id {
 	X_MIN_LIM,
 	X_MAX_LIM,
@@ -475,11 +482,16 @@ enum ipa_reg_endp_init_seq_field_id {
  * @IPA_SEQ_2_PASS:		 Two passes through the pipeline
  * @IPA_SEQ_3_PASS_SKIP_LAST_UC: Three passes, skip the microcprocessor
  * @IPA_SEQ_DECIPHER:		 Optional deciphering step (combined)
+ * @IPA_SEQ_3_PASS_ENCAP_DRBIP:	 Three passes, encapsulation, then DRBIP
  *
  * The low-order byte of the sequencer type register defines the number of
  * passes a packet takes through the IPA pipeline.  The last pass through can
  * optionally skip the microprocessor.  Deciphering is optional for all types;
  * if enabled, an additional mask (two bits) is added to the type value.
+ *
+ * IPA v6.0 has sequencer types that end in a DRBIP stage.  An endpoint
+ * using one of them needs that stage enabled in its ENDP_INIT_MODE register
+ * and configured in its ENDP_INIT_DRBIP_CFG register.
  *
  * Note: not all combinations of ipa_seq_type and ipa_seq_rep_type are
  * supported (or meaningful).
@@ -493,6 +505,8 @@ enum ipa_seq_type {
 	IPA_SEQ_3_PASS_SKIP_LAST_UC		= 0x0c,
 	/* The next value can be ORed with the above */
 	IPA_SEQ_DECIPHER			= 0x11,
+	/* The next value is complete as it is */
+	IPA_SEQ_3_PASS_ENCAP_DRBIP		= 0x1b,	/* IPA v6.0+ */
 };
 
 /**
@@ -506,6 +520,13 @@ enum ipa_seq_type {
  */
 enum ipa_seq_rep_type {
 	IPA_SEQ_REP_DMA_PARSER			= 0x08,
+};
+
+/* ENDP_INIT_DRBIP_CFG register */
+enum ipa_reg_endp_init_drbip_cfg_field_id {
+	DRBIP_DATA_SECTORS,
+	DRBIP_RSRC_GRP,
+	DRBIP_OPERATION_MODE,
 };
 
 /* ENDP_STATUS register */
@@ -639,6 +660,7 @@ extern const struct regs ipa_regs_v4_9;
 extern const struct regs ipa_regs_v4_11;
 extern const struct regs ipa_regs_v5_0;
 extern const struct regs ipa_regs_v5_5;
+extern const struct regs ipa_regs_v6_0;
 
 const struct reg *ipa_reg(struct ipa *ipa, enum ipa_reg_id reg_id);
 

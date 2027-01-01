@@ -153,6 +153,8 @@ static void ipa_uc_response_hdlr(struct ipa *ipa)
 	 * We can drop the power reference taken in ipa_uc_power() once we
 	 * know the microcontroller has finished its initialization.
 	 */
+	dev_info(dev, "bring-up: microcontroller response %u\n",
+		 shared->response);
 	switch (shared->response) {
 	case IPA_UC_RESPONSE_INIT_COMPLETED:
 		if (ipa->uc_powered) {

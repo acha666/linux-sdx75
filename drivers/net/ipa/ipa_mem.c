@@ -6,6 +6,7 @@
 
 #include <linux/dma-mapping.h>
 #include <linux/io.h>
+#include <linux/moduleparam.h>
 #include <linux/iommu.h>
 #include <linux/of_address.h>
 #include <linux/platform_device.h>
@@ -323,6 +324,7 @@ int ipa_mem_config(struct ipa *ipa)
 	struct device *dev = ipa->dev;
 	const struct ipa_mem *mem;
 	const struct reg *reg;
+	size_t zero_size;
 	dma_addr_t addr;
 	u32 mem_size;
 	void *virt;
@@ -339,6 +341,9 @@ int ipa_mem_config(struct ipa *ipa)
 	/* Make sure the end is within the region's mapped space */
 	mem_size = 8 * reg_decode(reg, MEM_SIZE, val);
 
+	dev_info(dev, "bring-up: shared memory at 0x%x, 0x%x bytes, 0x%x mapped\n",
+		 ipa->mem_offset, mem_size, ipa->mem_size);
+
 	/* If the sizes don't match, issue a warning */
 	if (ipa->mem_offset + mem_size < ipa->mem_size) {
 		dev_warn(dev, "limiting IPA memory size to 0x%08x\n",
@@ -353,13 +358,19 @@ int ipa_mem_config(struct ipa *ipa)
 	if (!ipa_mem_size_valid(ipa))
 		return -EINVAL;
 
-	/* Prealloc DMA memory for zeroing regions */
-	virt = dma_alloc_coherent(dev, IPA_MEM_MAX, &addr, GFP_KERNEL);
+	/* Prealloc DMA memory for zeroing regions.  A region is zeroed
+	 * with a single command, so the buffer must cover the largest one.
+	 */
+	zero_size = IPA_MEM_MAX;
+	for (i = 0; i < ipa->mem_count; i++)
+		zero_size = max_t(size_t, zero_size, ipa->mem[i].size);
+
+	virt = dma_alloc_coherent(dev, zero_size, &addr, GFP_KERNEL);
 	if (!virt)
 		return -ENOMEM;
 	ipa->zero_addr = addr;
 	ipa->zero_virt = virt;
-	ipa->zero_size = IPA_MEM_MAX;
+	ipa->zero_size = zero_size;
 
 	/* For each defined region, write "canary" values in the
 	 * space prior to the region's base address if indicated.
@@ -388,7 +399,7 @@ int ipa_mem_config(struct ipa *ipa)
 	return 0;
 
 err_dma_free:
-	dma_free_coherent(dev, IPA_MEM_MAX, ipa->zero_virt, ipa->zero_addr);
+	dma_free_coherent(dev, ipa->zero_size, ipa->zero_virt, ipa->zero_addr);
 
 	return -EINVAL;
 }
@@ -436,6 +447,16 @@ int ipa_mem_zero_modem(struct ipa *ipa)
 	return 0;
 }
 
+/* Bring-up aids.  bringup_dma_bits: the width of the addresses the hardware
+ * is given, in case it turns out not to take all 64 bits.  bringup_no_iommu:
+ * go on without the IOMMU mappings of IMEM and SMEM, for a test machine
+ * that has no IOMMU and no hardware to use them.
+ */
+static unsigned int bringup_dma_bits = 64;
+module_param(bringup_dma_bits, uint, 0444);
+static bool bringup_no_iommu;
+module_param(bringup_no_iommu, bool, 0444);
+
 /**
  * ipa_imem_init() - Initialize IMEM memory used by the IPA
  * @ipa:	IPA pointer
@@ -464,6 +485,8 @@ static int ipa_imem_init(struct ipa *ipa, unsigned long addr, size_t size)
 		return 0;	/* IMEM memory not used */
 
 	domain = iommu_get_domain_for_dev(dev);
+	if (!domain && bringup_no_iommu)
+		return 0;
 	if (!domain) {
 		dev_err(dev, "no IOMMU domain found for IMEM\n");
 		return -EINVAL;
@@ -529,6 +552,7 @@ static int ipa_smem_init(struct ipa *ipa, size_t size)
 {
 	struct device *dev = ipa->dev;
 	struct iommu_domain *domain;
+	size_t item_size = size;
 	unsigned long iova;
 	phys_addr_t phys;
 	phys_addr_t addr;
@@ -570,6 +594,11 @@ static int ipa_smem_init(struct ipa *ipa, size_t size)
 	}
 
 	domain = iommu_get_domain_for_dev(dev);
+	if (!domain && bringup_no_iommu) {
+		ipa->smem_item_addr = qcom_smem_virt_to_phys(virt);
+		ipa->smem_item_size = item_size;
+		return 0;
+	}
 	if (!domain) {
 		dev_err(dev, "no IOMMU domain found for SMEM\n");
 		return -EINVAL;
@@ -588,6 +617,8 @@ static int ipa_smem_init(struct ipa *ipa, size_t size)
 
 	ipa->smem_iova = iova;
 	ipa->smem_size = size;
+	ipa->smem_item_addr = addr;
+	ipa->smem_item_size = item_size;
 
 	return 0;
 }
@@ -598,7 +629,9 @@ static void ipa_smem_exit(struct ipa *ipa)
 	struct iommu_domain *domain;
 
 	domain = iommu_get_domain_for_dev(dev);
-	if (domain) {
+	if (!ipa->smem_size) {
+		/* Bring-up aid: nothing was mapped, see bringup_no_iommu */
+	} else if (domain) {
 		size_t size;
 
 		size = iommu_unmap(domain, ipa->smem_iova, ipa->smem_size);
@@ -610,6 +643,8 @@ static void ipa_smem_exit(struct ipa *ipa)
 		dev_err(dev, "couldn't get IPA IOMMU domain for SMEM\n");
 	}
 
+	ipa->smem_item_size = 0;
+	ipa->smem_item_addr = 0;
 	ipa->smem_size = 0;
 	ipa->smem_iova = 0;
 }
@@ -637,7 +672,10 @@ int ipa_mem_init(struct ipa *ipa, struct platform_device *pdev,
 	if (!ipa_table_mem_valid(ipa, true))
 		return -EINVAL;
 
-	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(64));
+	if (bringup_dma_bits != 64)
+		dev_info(dev, "bring-up: %u-bit DMA addresses\n",
+			 bringup_dma_bits);
+	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(bringup_dma_bits));
 	if (ret) {
 		dev_err(dev, "error %d setting DMA mask\n", ret);
 		return ret;

@@ -43,6 +43,8 @@ static const char *ipa_version_string(struct ipa *ipa)
 		return "5.2";
 	case IPA_VERSION_5_5:
 		return "5.5";
+	case IPA_VERSION_6_0:
+		return "6.0";
 	default:
 		return "0.0";	/* Should not happen */
 	}
