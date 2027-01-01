@@ -4,11 +4,13 @@
  */
 
 #include <linux/arm-smccc.h>
+#include <linux/debugfs.h>
 #include <linux/delay.h>
 #include <linux/errno.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
+#include <linux/uaccess.h>
 #include <linux/watchdog.h>
 
 #define GUNYAH_WDT_SMCCC_CALL_VAL(func_id) \
@@ -155,6 +157,60 @@ static int gunyah_wdt_restart(struct watchdog_device *wdd,
 	return 0;
 }
 
+/*
+ * Debug only: issue a raw watchdog hypercall from user space.
+ *
+ * Write "<function> <arg1> <arg2>" to <debugfs>/gunyah_wdt/call, where
+ * function is the low 16 bits of the SMCCC function ID (5 control, 6 status,
+ * 7 ping, 8 set time). Read the file back for the four result registers.
+ */
+static DEFINE_MUTEX(gunyah_wdt_dbg_lock);
+static struct arm_smccc_res gunyah_wdt_dbg_res;
+
+static ssize_t gunyah_wdt_dbg_write(struct file *file, const char __user *ubuf,
+				    size_t count, loff_t *ppos)
+{
+	unsigned long func, arg1 = 0, arg2 = 0;
+	char buf[64];
+
+	if (count >= sizeof(buf))
+		return -EINVAL;
+	if (copy_from_user(buf, ubuf, count))
+		return -EFAULT;
+	buf[count] = '\0';
+
+	if (sscanf(buf, "%li %li %li", &func, &arg1, &arg2) < 1 || func > 0xffff)
+		return -EINVAL;
+
+	mutex_lock(&gunyah_wdt_dbg_lock);
+	arm_smccc_1_1_smc(GUNYAH_WDT_SMCCC_CALL_VAL(func), arg1, arg2,
+			  &gunyah_wdt_dbg_res);
+	mutex_unlock(&gunyah_wdt_dbg_lock);
+
+	return count;
+}
+
+static ssize_t gunyah_wdt_dbg_read(struct file *file, char __user *ubuf,
+				   size_t count, loff_t *ppos)
+{
+	char buf[96];
+	int len;
+
+	mutex_lock(&gunyah_wdt_dbg_lock);
+	len = scnprintf(buf, sizeof(buf), "0x%lx 0x%lx 0x%lx 0x%lx\n",
+			gunyah_wdt_dbg_res.a0, gunyah_wdt_dbg_res.a1,
+			gunyah_wdt_dbg_res.a2, gunyah_wdt_dbg_res.a3);
+	mutex_unlock(&gunyah_wdt_dbg_lock);
+
+	return simple_read_from_buffer(ubuf, count, ppos, buf, len);
+}
+
+static const struct file_operations gunyah_wdt_dbg_fops = {
+	.owner = THIS_MODULE,
+	.write = gunyah_wdt_dbg_write,
+	.read = gunyah_wdt_dbg_read,
+};
+
 static const struct watchdog_info gunyah_wdt_info = {
 	.identity = "Gunyah Watchdog",
 	.options = WDIOF_SETTIMEOUT
@@ -201,6 +257,10 @@ static int gunyah_wdt_probe(struct platform_device *pdev)
 	wdd->max_timeout = 32; /* seconds */
 	wdd->min_timeout = 1; /* seconds */
 	wdd->timeout = wdd->max_timeout;
+
+	debugfs_create_file("call", 0600,
+			    debugfs_create_dir("gunyah_wdt", NULL), NULL,
+			    &gunyah_wdt_dbg_fops);
 
 	gunyah_wdt_stop(wdd);
 	platform_set_drvdata(pdev, wdd);
