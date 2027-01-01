@@ -243,6 +243,12 @@ static void gsi_irq_ev_ctrl_disable(struct gsi *gsi)
 	iowrite32(0, gsi->virt + reg_offset(reg));
 }
 
+/* The channel interrupt registers hold 32 channels each */
+static u32 gsi_channel_words(struct gsi *gsi)
+{
+	return DIV_ROUND_UP(gsi->channel_count, 32);
+}
+
 /* Channel commands are performed one at a time.  Their completion is
  * signaled by the channel control GSI interrupt type, which is only
  * enabled when we issue a channel command.  Only the channel being
@@ -250,7 +256,8 @@ static void gsi_irq_ev_ctrl_disable(struct gsi *gsi)
  */
 static void gsi_irq_ch_ctrl_enable(struct gsi *gsi, u32 channel_id)
 {
-	u32 val = BIT(channel_id);
+	u32 val = BIT(channel_id % 32);
+	u32 n = channel_id / 32;
 	const struct reg *reg;
 
 	/* There's a small chance that a previous command completed
@@ -258,23 +265,30 @@ static void gsi_irq_ch_ctrl_enable(struct gsi *gsi, u32 channel_id)
 	 * pending interrupts before we enable them.
 	 */
 	reg = gsi_reg(gsi, CNTXT_SRC_CH_IRQ_CLR);
-	iowrite32(~0, gsi->virt + reg_offset(reg));
+	iowrite32(~0, gsi->virt + reg_n_offset(reg, n));
 
 	reg = gsi_reg(gsi, CNTXT_SRC_CH_IRQ_MSK);
-	iowrite32(val, gsi->virt + reg_offset(reg));
+	iowrite32(val, gsi->virt + reg_n_offset(reg, n));
 
 	gsi_irq_type_enable(gsi, GSI_CH_CTRL);
+}
+
+/* Mask the channel control interrupt of every channel */
+static void gsi_irq_ch_ctrl_mask_all(struct gsi *gsi)
+{
+	const struct reg *reg = gsi_reg(gsi, CNTXT_SRC_CH_IRQ_MSK);
+	u32 n;
+
+	for (n = 0; n < gsi_channel_words(gsi); n++)
+		iowrite32(0, gsi->virt + reg_n_offset(reg, n));
 }
 
 /* Disable channel control interrupts */
 static void gsi_irq_ch_ctrl_disable(struct gsi *gsi)
 {
-	const struct reg *reg;
-
 	gsi_irq_type_disable(gsi, GSI_CH_CTRL);
 
-	reg = gsi_reg(gsi, CNTXT_SRC_CH_IRQ_MSK);
-	iowrite32(0, gsi->virt + reg_offset(reg));
+	gsi_irq_ch_ctrl_mask_all(gsi);
 }
 
 static void gsi_irq_ieob_enable_one(struct gsi *gsi, u32 evt_ring_id)
@@ -1134,19 +1148,22 @@ static void gsi_isr_chan_ctrl(struct gsi *gsi)
 {
 	const struct reg *reg;
 	u32 channel_mask;
+	u32 n;
 
-	reg = gsi_reg(gsi, CNTXT_SRC_CH_IRQ);
-	channel_mask = ioread32(gsi->virt + reg_offset(reg));
+	for (n = 0; n < gsi_channel_words(gsi); n++) {
+		reg = gsi_reg(gsi, CNTXT_SRC_CH_IRQ);
+		channel_mask = ioread32(gsi->virt + reg_n_offset(reg, n));
 
-	reg = gsi_reg(gsi, CNTXT_SRC_CH_IRQ_CLR);
-	iowrite32(channel_mask, gsi->virt + reg_offset(reg));
+		reg = gsi_reg(gsi, CNTXT_SRC_CH_IRQ_CLR);
+		iowrite32(channel_mask, gsi->virt + reg_n_offset(reg, n));
 
-	while (channel_mask) {
-		u32 channel_id = __ffs(channel_mask);
+		while (channel_mask) {
+			u32 channel_id = __ffs(channel_mask);
 
-		channel_mask ^= BIT(channel_id);
+			channel_mask ^= BIT(channel_id);
 
-		complete(&gsi->completion);
+			complete(&gsi->completion);
+		}
 	}
 }
 
@@ -1973,8 +1990,7 @@ static int gsi_irq_setup(struct gsi *gsi)
 	gsi_irq_type_update(gsi, 0);
 
 	/* Clear all type-specific interrupt masks */
-	reg = gsi_reg(gsi, CNTXT_SRC_CH_IRQ_MSK);
-	iowrite32(0, gsi->virt + reg_offset(reg));
+	gsi_irq_ch_ctrl_mask_all(gsi);
 
 	reg = gsi_reg(gsi, CNTXT_SRC_EV_CH_IRQ_MSK);
 	iowrite32(0, gsi->virt + reg_offset(reg));
@@ -2019,7 +2035,7 @@ static int gsi_ring_setup(struct gsi *gsi)
 
 	if (gsi->version < IPA_VERSION_3_5_1) {
 		/* No HW_PARAM_2 register prior to IPA v3.5.1, assume the max */
-		gsi->channel_count = GSI_CHANNEL_COUNT_MAX;
+		gsi->channel_count = min(GSI_CHANNEL_COUNT_MAX, 32);
 		gsi->evt_ring_count = GSI_EVT_RING_COUNT_MAX;
 
 		return 0;
@@ -2037,6 +2053,12 @@ static int gsi_ring_setup(struct gsi *gsi)
 		dev_warn(dev, "limiting to %u channels; hardware supports %u\n",
 			 GSI_CHANNEL_COUNT_MAX, count);
 		count = GSI_CHANNEL_COUNT_MAX;
+	}
+	/* Only later hardware has a second set of channel interrupt registers */
+	if (count > 32 && !gsi_reg(gsi, CNTXT_SRC_CH_IRQ)->stride) {
+		dev_warn(dev, "limiting to 32 channels; hardware supports %u\n",
+			 count);
+		count = 32;
 	}
 	gsi->channel_count = count;
 
