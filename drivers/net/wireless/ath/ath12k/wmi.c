@@ -6055,26 +6055,22 @@ static int ath12k_wmi_update_hw_mode_list(struct ath12k_base *ab)
 	return 0;
 }
 
-static int ath12k_wmi_dbs_or_sbs_cap_parse(struct ath12k_base *ab,
-					   u16 tag, u16 len,
-					   const void *ptr, void *data)
+static int ath12k_wmi_tlv_dbs_sbs_caps(struct ath12k_base *ab, u16 tag,
+				       u16 len, const void *ptr, void *data)
 {
-	const struct ath12k_wmi_dbs_or_sbs_cap_params *dbs_or_sbs_caps = ptr;
-	bool *found = data;
+	const struct ath12k_wmi_dbs_or_sbs_cap_params *caps = ptr;
 
-	if (tag != WMI_TAG_DBS_OR_SBS_CAP_EXT)
+	if (tag != WMI_TAG_DBS_OR_SBS_CAP_EXT || len < sizeof(*caps))
 		return -EPROTO;
 
-	if (len < sizeof(*dbs_or_sbs_caps))
-		return -EINVAL;
-
-	/* One cutoff frequency for the chip, so the first element decides */
-	if (*found)
-		return 0;
-
 	ab->wmi_ab.sbs_lower_band_end_freq =
-		le32_to_cpu(dbs_or_sbs_caps->sbs_lower_band_end_freq);
-	*found = true;
+		le32_to_cpu(caps->sbs_lower_band_end_freq);
+
+	ath12k_dbg(ab, ATH12K_DBG_WMI, "sbs_lower_band_end_freq %u\n",
+		   ab->wmi_ab.sbs_lower_band_end_freq);
+	ath12k_info(ab, "bring-up: SBS cutoff frequency %u MHz in the element for hw mode %u\n",
+		    ab->wmi_ab.sbs_lower_band_end_freq,
+		    le32_to_cpu(caps->hw_mode_id));
 
 	return 0;
 }
@@ -6085,7 +6081,6 @@ static int ath12k_wmi_svc_rdy_ext2_parse(struct ath12k_base *ab,
 {
 	struct ath12k_wmi_pdev *wmi_handle = &ab->wmi_ab.wmi[0];
 	struct ath12k_wmi_svc_rdy_ext2_parse *parse = data;
-	bool found = false;
 	int ret;
 
 	switch (tag) {
@@ -6138,18 +6133,14 @@ static int ath12k_wmi_svc_rdy_ext2_parse(struct ath12k_base *ab,
 		} else if (!parse->htt_msdu_idx_to_qtype_map_done) {
 			parse->htt_msdu_idx_to_qtype_map_done = true;
 		} else if (!parse->dbs_or_sbs_cap_ext_done) {
-			/* The array holds elements with a header of their own */
+			ab->wmi_ab.sbs_lower_band_end_freq = 0;
 			ret = ath12k_wmi_tlv_iter(ab, ptr, len,
-						  ath12k_wmi_dbs_or_sbs_cap_parse,
-						  &found);
-			if (ret)
-				ath12k_warn(ab, "failed to parse DBS or SBS capabilities WMI TLV: %d\n",
+						  ath12k_wmi_tlv_dbs_sbs_caps, NULL);
+			if (ret) {
+				ath12k_warn(ab, "failed to parse DBS/SBS capabilities WMI TLV: %d\n",
 					    ret);
-
-			ath12k_dbg(ab, ATH12K_DBG_WMI, "sbs_lower_band_end_freq %u\n",
-				   ab->wmi_ab.sbs_lower_band_end_freq);
-			ath12k_info(ab, "bring-up: SBS cutoff frequency %u MHz\n",
-				    ab->wmi_ab.sbs_lower_band_end_freq);
+				return ret;
+			}
 
 			ret = ath12k_wmi_update_hw_mode_list(ab);
 			if (ret) {
