@@ -4502,6 +4502,10 @@ static int ath12k_init_cmd_send(struct ath12k_wmi_pdev *wmi,
 		}
 	}
 
+	/* Bring-up only: the command as built, before the WMI header */
+	print_hex_dump(KERN_INFO, "ath12k bring-up: wmi init: ",
+		       DUMP_PREFIX_OFFSET, 32, 1, skb->data, skb->len, false);
+
 	ret = ath12k_wmi_cmd_send(wmi, skb, WMI_INIT_CMDID);
 	if (ret) {
 		ath12k_warn(ab, "failed to send WMI_INIT_CMDID\n");
@@ -7412,6 +7416,9 @@ static int ath12k_ready_event(struct ath12k_base *ab, struct sk_buff *skb)
 		ath12k_warn(ab, "failed to parse tlv %d\n", ret);
 		return ret;
 	}
+
+	ath12k_info(ab, "bring-up: wmi ready event, status 0x%x\n",
+		    ab->wlan_init_status);
 
 	complete(&ab->wmi_ab.unified_ready);
 	return 0;
@@ -10786,6 +10793,10 @@ static void ath12k_wmi_op_rx(struct ath12k_base *ab, struct sk_buff *skb)
 		goto out;
 
 	id = le32_get_bits(cmd_hdr->cmd_id, WMI_CMD_HDR_CMD_ID);
+
+	/* Bring-up only: how far the firmware gets */
+	ath12k_dbg(ab, ATH12K_DBG_WMI, "bring-up: wmi event 0x%x, %u bytes\n",
+		   id, skb->len);
 
 	switch (id) {
 		/* Process all the WMI events here */
