@@ -3,6 +3,8 @@
 /dts-v1/;
 
 #include <dt-bindings/firmware/qcom,scm.h>
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
 #include "sdx75.dtsi"
 #include "pm7550ba.dtsi"
@@ -36,12 +38,96 @@
 		regulator-max-microvolt = <2950000>;
 		regulator-always-on;
 	};
+
+	wcn7850-pmu {
+		compatible = "qcom,wcn7850-pmu";
+
+		pinctrl-0 = <&wlan_en>, <&wcn_sw_ctrl>, <&bt_en>;
+		pinctrl-names = "default";
+
+		wlan-enable-gpios = <&tlmm 80 GPIO_ACTIVE_HIGH>;
+		bt-enable-gpios = <&pmx75_gpios 1 GPIO_ACTIVE_HIGH>;
+		swctrl-gpios = <&tlmm 81 GPIO_ACTIVE_HIGH>;
+
+		vdd-supply = <&vreg_s1k_0p94>;
+		vddio-supply = <&vreg_l6b_1p8>;
+		vddio1p2-supply = <&vreg_l15b_1p2>;
+		vddaon-supply = <&vreg_s7b_0p98>;
+		vdddig-supply = <&vreg_s7b_0p98>;
+		vddrfa1p2-supply = <&vreg_s2b_1p3>;
+		vddrfa1p8-supply = <&vreg_s4b_1p86>;
+
+		regulators {
+			vreg_pmu_rfa_cmn: ldo0 {
+				regulator-name = "vreg_pmu_rfa_cmn";
+			};
+
+			vreg_pmu_aon_0p59: ldo1 {
+				regulator-name = "vreg_pmu_aon_0p59";
+			};
+
+			vreg_pmu_wlcx_0p8: ldo2 {
+				regulator-name = "vreg_pmu_wlcx_0p8";
+			};
+
+			vreg_pmu_wlmx_0p85: ldo3 {
+				regulator-name = "vreg_pmu_wlmx_0p85";
+			};
+
+			vreg_pmu_btcmx_0p85: ldo4 {
+				regulator-name = "vreg_pmu_btcmx_0p85";
+			};
+
+			vreg_pmu_rfa_0p8: ldo5 {
+				regulator-name = "vreg_pmu_rfa_0p8";
+			};
+
+			vreg_pmu_rfa_1p2: ldo6 {
+				regulator-name = "vreg_pmu_rfa_1p2";
+			};
+
+			vreg_pmu_rfa_1p8: ldo7 {
+				regulator-name = "vreg_pmu_rfa_1p8";
+			};
+
+			vreg_pmu_pcie_0p9: ldo8 {
+				regulator-name = "vreg_pmu_pcie_0p9";
+			};
+
+			vreg_pmu_pcie_1p8: ldo9 {
+				regulator-name = "vreg_pmu_pcie_1p8";
+			};
+		};
+	};
 };
 
 &apps_rsc {
 	regulators-0 {
 		compatible = "qcom,pmx75-rpmh-regulators";
 		qcom,pmic-id = "b";
+
+		/*
+		 * The supplies of the WCN7850 run at the voltages the vendor
+		 * kernel has the power domain controller apply while the chip
+		 * is awake.
+		 */
+		vreg_s2b_1p3: smps2 {
+			regulator-name = "vreg_s2b_1p3";
+			regulator-min-microvolt = <1316000>;
+			regulator-max-microvolt = <1316000>;
+		};
+
+		vreg_s4b_1p86: smps4 {
+			regulator-name = "vreg_s4b_1p86";
+			regulator-min-microvolt = <1864000>;
+			regulator-max-microvolt = <1864000>;
+		};
+
+		vreg_s7b_0p98: smps7 {
+			regulator-name = "vreg_s7b_0p98";
+			regulator-min-microvolt = <976000>;
+			regulator-max-microvolt = <976000>;
+		};
 
 		vreg_l1b_1p2: ldo1 {
 			regulator-name = "vreg_l1b_1p2";
@@ -78,6 +164,24 @@
 			regulator-max-microvolt = <3088000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
+
+		vreg_l15b_1p2: ldo15 {
+			regulator-name = "vreg_l15b_1p2";
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+	};
+
+	regulators-1 {
+		compatible = "qcom,pmg1110-rpmh-regulators";
+		qcom,pmic-id = "k";
+
+		vreg_s1k_0p94: smps1 {
+			regulator-name = "vreg_s1k_0p94";
+			regulator-min-microvolt = <940000>;
+			regulator-max-microvolt = <940000>;
+		};
 	};
 };
 
@@ -92,9 +196,55 @@
 	status = "okay";
 };
 
+&pcie0 {
+	pinctrl-0 = <&pcie0_default_state>;
+	pinctrl-names = "default";
+
+	status = "okay";
+};
+
+&pcie0_phy {
+	vdda-phy-supply = <&vreg_l4b_0p88>;
+	vdda-pll-supply = <&vreg_l1b_1p2>;
+
+	status = "okay";
+};
+
+&pcie0_port0 {
+	reset-gpios = <&tlmm 44 GPIO_ACTIVE_LOW>;
+	wake-gpios = <&tlmm 42 GPIO_ACTIVE_LOW>;
+	t-power-on-us = <90>;
+
+	wifi@0 {
+		compatible = "pci17cb,1107";
+		reg = <0x10000 0x0 0x0 0x0 0x0>;
+
+		vddrfacmn-supply = <&vreg_pmu_rfa_cmn>;
+		vddaon-supply = <&vreg_pmu_aon_0p59>;
+		vddwlcx-supply = <&vreg_pmu_wlcx_0p8>;
+		vddwlmx-supply = <&vreg_pmu_wlmx_0p85>;
+		vddrfa0p8-supply = <&vreg_pmu_rfa_0p8>;
+		vddrfa1p2-supply = <&vreg_pmu_rfa_1p2>;
+		vddrfa1p8-supply = <&vreg_pmu_rfa_1p8>;
+		vddpcie0p9-supply = <&vreg_pmu_pcie_0p9>;
+		vddpcie1p8-supply = <&vreg_pmu_pcie_1p8>;
+	};
+};
+
 &pm7550ba_eusb2_repeater {
 	vdd18-supply = <&vreg_l5b_1p8>;
 	vdd3-supply = <&vreg_l10b_3p08>;
+};
+
+&pmx75_gpios {
+	bt_en: bt-en-state {
+		pins = "gpio1";
+		function = "normal";
+		output-low;
+		bias-pull-down;
+		power-source = <1>;
+		qcom,drive-strength = <PMIC_GPIO_STRENGTH_MED>;
+	};
 };
 
 &pon_pwrkey {
@@ -127,6 +277,21 @@
 	no-sdio;
 
 	status = "okay";
+};
+
+&tlmm {
+	wcn_sw_ctrl: wcn-sw-ctrl-state {
+		pins = "gpio76", "gpio81";
+		function = "gpio";
+		bias-pull-down;
+	};
+
+	wlan_en: wlan-en-state {
+		pins = "gpio80";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-down;
+	};
 };
 
 &uart1 {
