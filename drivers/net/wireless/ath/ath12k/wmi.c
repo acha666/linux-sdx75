@@ -8,6 +8,7 @@
 #include <net/mac80211.h>
 #include <net/cfg80211.h>
 #include <linux/completion.h>
+#include <linux/moduleparam.h>
 #include <linux/if_ether.h>
 #include <linux/types.h>
 #include <linux/pci.h>
@@ -4572,6 +4573,72 @@ int ath12k_wmi_wait_for_unified_ready(struct ath12k_base *ab)
 	return 0;
 }
 
+/* bring-up: the firmware lists its hw modes under ids of its own (this
+ * board's firmware: 0, 5, 8) and the vendor's driver sends one of those ids.
+ * -1 leaves the number of this driver alone; a value >= 0 is sent as a second
+ * command once the firmware has answered the first.
+ */
+static int bringup_hw_mode = -1;
+module_param(bringup_hw_mode, int, 0444);
+static DECLARE_COMPLETION(bringup_hw_mode_done);
+
+struct ath12k_wmi_bringup_hw_mode_resp {
+	__le32 tlv_header;
+	__le32 pdev_id;
+	__le32 status;
+	__le32 cfgd_hw_mode_index;
+	__le32 num_vdev_mac_entries;
+} __packed;
+
+struct ath12k_wmi_bringup_hw_mode_transition {
+	__le32 tlv_header;
+	__le32 pdev_id;
+	__le32 old_hw_mode_index;
+	__le32 new_hw_mode_index;
+	__le32 num_vdev_mac_entries;
+} __packed;
+
+static void ath12k_wmi_bringup_hw_mode_resp(struct ath12k_base *ab,
+					    struct sk_buff *skb)
+{
+	static const char * const what[] = {
+		"accepted", "invalid hw mode", "cancelled", "not supported",
+		"prevented by the hardware", "pending", "conflict with coex",
+	};
+	const struct ath12k_wmi_bringup_hw_mode_resp *ev = (void *)skb->data;
+	u32 status;
+
+	if (skb->len < sizeof(*ev)) {
+		ath12k_info(ab, "bring-up: hw mode answer of %u bytes, too short to read\n",
+			    skb->len);
+	} else {
+		status = le32_to_cpu(ev->status);
+		ath12k_info(ab,
+			    "bring-up: hw mode answer: status %u (%s), the firmware says it is in hw mode %u, %u vdev entries, pdev %u\n",
+			    status,
+			    status < ARRAY_SIZE(what) ? what[status] : "unknown",
+			    le32_to_cpu(ev->cfgd_hw_mode_index),
+			    le32_to_cpu(ev->num_vdev_mac_entries),
+			    le32_to_cpu(ev->pdev_id));
+	}
+
+	complete(&bringup_hw_mode_done);
+}
+
+static void ath12k_wmi_bringup_hw_mode_transition(struct ath12k_base *ab,
+						  struct sk_buff *skb)
+{
+	const struct ath12k_wmi_bringup_hw_mode_transition *ev = (void *)skb->data;
+
+	if (skb->len < sizeof(*ev))
+		return;
+
+	ath12k_info(ab, "bring-up: the firmware went from hw mode %u to hw mode %u, %u vdev entries\n",
+		    le32_to_cpu(ev->old_hw_mode_index),
+		    le32_to_cpu(ev->new_hw_mode_index),
+		    le32_to_cpu(ev->num_vdev_mac_entries));
+}
+
 int ath12k_wmi_set_hw_mode(struct ath12k_base *ab,
 			   enum wmi_host_hw_mode_config_type mode)
 {
@@ -4595,6 +4662,9 @@ int ath12k_wmi_set_hw_mode(struct ath12k_base *ab,
 	cmd->pdev_id = WMI_PDEV_ID_SOC;
 	cmd->hw_mode_index = cpu_to_le32(mode);
 
+	reinit_completion(&bringup_hw_mode_done);
+	ath12k_info(ab, "bring-up: hw mode command sent with the number %u\n", mode);
+
 	ret = ath12k_wmi_cmd_send(&wmi_ab->wmi[0], skb, WMI_PDEV_SET_HW_MODE_CMDID);
 	if (ret) {
 		ath12k_warn(ab, "failed to send WMI_PDEV_SET_HW_MODE_CMDID\n");
@@ -4602,6 +4672,29 @@ int ath12k_wmi_set_hw_mode(struct ath12k_base *ab,
 	}
 
 	return ret;
+}
+
+/* bring-up: wait for the answer to the command the driver just sent and,
+ * when asked, send the number given on the module's command line after it
+ */
+int ath12k_wmi_bringup_hw_mode(struct ath12k_base *ab)
+{
+	int ret;
+
+	if (!wait_for_completion_timeout(&bringup_hw_mode_done, HZ))
+		ath12k_info(ab, "bring-up: no hw mode answer within 1 s\n");
+
+	if (bringup_hw_mode < 0)
+		return 0;
+
+	ret = ath12k_wmi_set_hw_mode(ab, bringup_hw_mode);
+	if (ret)
+		return ret;
+
+	if (!wait_for_completion_timeout(&bringup_hw_mode_done, HZ))
+		ath12k_info(ab, "bring-up: no hw mode answer within 1 s\n");
+
+	return 0;
 }
 
 int ath12k_wmi_cmd_init(struct ath12k_base *ab)
@@ -7633,6 +7726,7 @@ static struct {
 	s32 noise_min[3];
 	s32 noise_max[3];
 	u32 busy_max[3];
+	u32 pdevs[3];
 } bringup_scan;
 
 static int ath12k_bringup_band(u32 freq)
@@ -7656,6 +7750,10 @@ static void ath12k_bringup_scan_report(struct ath12k_base *ab, u32 reason)
 		    bringup_scan.noise_max[1], bringup_scan.busy_max[1],
 		    bringup_scan.info[2], bringup_scan.noise_min[2],
 		    bringup_scan.noise_max[2], bringup_scan.busy_max[2]);
+	ath12k_info(ab,
+		    "bring-up: the frames came from these pdev ids of the firmware (one bit each): 2.4 GHz 0x%x, 5 GHz 0x%x, 6 GHz 0x%x\n",
+		    bringup_scan.pdevs[0], bringup_scan.pdevs[1],
+		    bringup_scan.pdevs[2]);
 }
 
 static void ath12k_mgmt_rx_event(struct ath12k_base *ab, struct sk_buff *skb)
@@ -7670,6 +7768,7 @@ static void ath12k_mgmt_rx_event(struct ath12k_base *ab, struct sk_buff *skb)
 	u16 fc;
 	struct ieee80211_supported_band *sband;
 	s32 noise_floor;
+	int bringup_band;
 
 	if (ath12k_pull_mgmt_rx_params_tlv(ab, skb, &rx_ev) != 0) {
 		ath12k_warn(ab, "failed to extract mgmt rx event");
@@ -7682,8 +7781,10 @@ static void ath12k_mgmt_rx_event(struct ath12k_base *ab, struct sk_buff *skb)
 	ath12k_dbg(ab, ATH12K_DBG_MGMT, "mgmt rx event status %08x\n",
 		   rx_ev.status);
 
-	bringup_scan.heard[ath12k_bringup_band(rx_ev.chan_freq ? rx_ev.chan_freq :
-					       rx_ev.channel <= 14 ? 2412 : 5180)]++;
+	bringup_band = ath12k_bringup_band(rx_ev.chan_freq ? rx_ev.chan_freq :
+					   rx_ev.channel <= 14 ? 2412 : 5180);
+	bringup_scan.heard[bringup_band]++;
+	bringup_scan.pdevs[bringup_band] |= BIT(min_t(u32, rx_ev.pdev_id, 31));
 
 	rcu_read_lock();
 	ar = ath12k_mac_get_ar_by_pdev_id(ab, rx_ev.pdev_id);
@@ -10964,6 +11065,12 @@ static void ath12k_wmi_op_rx(struct ath12k_base *ab, struct sk_buff *skb)
 		break;
 	case WMI_PDEV_CSA_SWITCH_COUNT_STATUS_EVENTID:
 		ath12k_wmi_pdev_csa_switch_count_status_event(ab, skb);
+		break;
+	case WMI_PDEV_SET_HW_MODE_RESP_EVENTID:
+		ath12k_wmi_bringup_hw_mode_resp(ab, skb);
+		break;
+	case WMI_PDEV_HW_MODE_TRANSITION_EVENTID:
+		ath12k_wmi_bringup_hw_mode_transition(ab, skb);
 		break;
 	case WMI_PDEV_TEMPERATURE_EVENTID:
 		ath12k_wmi_pdev_temperature_event(ab, skb);
