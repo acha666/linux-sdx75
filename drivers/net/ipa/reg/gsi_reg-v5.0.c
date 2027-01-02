@@ -191,13 +191,14 @@ REG(CNTXT_TYPE_IRQ, cntxt_type_irq, 0x00025080 + 0x12000 * GSI_EE_AP);
 
 REG(CNTXT_TYPE_IRQ_MSK, cntxt_type_irq_msk, 0x00025088 + 0x12000 * GSI_EE_AP);
 
-REG(CNTXT_SRC_CH_IRQ, cntxt_src_ch_irq, 0x00025090 + 0x12000 * GSI_EE_AP);
+REG_STRIDE(CNTXT_SRC_CH_IRQ, cntxt_src_ch_irq,
+	   0x00025090 + 0x12000 * GSI_EE_AP, 0x0024);
 
-REG(CNTXT_SRC_CH_IRQ_MSK, cntxt_src_ch_irq_msk,
-    0x00025094 + 0x12000 * GSI_EE_AP);
+REG_STRIDE(CNTXT_SRC_CH_IRQ_MSK, cntxt_src_ch_irq_msk,
+	   0x00025094 + 0x12000 * GSI_EE_AP, 0x0024);
 
-REG(CNTXT_SRC_CH_IRQ_CLR, cntxt_src_ch_irq_clr,
-    0x00025098 + 0x12000 * GSI_EE_AP);
+REG_STRIDE(CNTXT_SRC_CH_IRQ_CLR, cntxt_src_ch_irq_clr,
+	   0x00025098 + 0x12000 * GSI_EE_AP, 0x0024);
 
 REG(CNTXT_SRC_EV_CH_IRQ, cntxt_src_ev_ch_irq, 0x0002509c + 0x12000 * GSI_EE_AP);
 

@@ -85,6 +85,13 @@
 	stdout-path = "serial0:115200n8";
 };
 
+&ipa {
+	/* The boot loader loads the IPA firmware */
+	qcom,gsi-loader = "skip";
+
+	status = "okay";
+};
+
 &pm7550ba_eusb2_repeater {
 	vdd18-supply = <&vreg_l5b_1p8>;
 	vdd3-supply = <&vreg_l10b_3p08>;

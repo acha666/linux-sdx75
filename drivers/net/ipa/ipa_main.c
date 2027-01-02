@@ -684,6 +684,10 @@ static const struct of_device_id ipa_match[] = {
 		.compatible	= "qcom,sm8550-ipa",
 		.data		= &ipa_data_v5_5,
 	},
+	{
+		.compatible	= "qcom,sdx75-ipa",
+		.data		= &ipa_data_v6_0,
+	},
 	{ },
 };
 MODULE_DEVICE_TABLE(of, ipa_match);
@@ -710,8 +714,7 @@ static void ipa_validate_build(void)
 	BUILD_BUG_ON(!GSI_CHANNEL_COUNT_MAX);
 	BUILD_BUG_ON(!GSI_EVT_RING_COUNT_MAX);
 
-	/* GSI hardware design limits */
-	BUILD_BUG_ON(GSI_CHANNEL_COUNT_MAX > 32);
+	/* GSI hardware design limit; the event ring masks are one word */
 	BUILD_BUG_ON(GSI_EVT_RING_COUNT_MAX > 31);
 
 	/* The number of TREs in a transaction is limited by the channel's
@@ -873,7 +876,8 @@ static int ipa_probe(struct platform_device *pdev)
 		goto err_mem_exit;
 
 	/* Result is a non-zero mask of endpoints that support filtering */
-	ret = ipa_endpoint_init(ipa, data->endpoint_count, data->endpoint_data);
+	ret = ipa_endpoint_init(ipa, data->endpoint_count, data->endpoint_data,
+				data->filter_extra);
 	if (ret)
 		goto err_gsi_exit;
 
