@@ -5987,6 +5987,33 @@ static int qmp_pcie_exit(struct phy *phy)
 	return 0;
 }
 
+/*
+ * Bring-up aid, not for upstream.
+ *
+ * The vendor's sequence for the SDX75 PHY has two writes of 0 that no header
+ * names, to offset 0x38 of the blocks at 0x1a00 and 0x1e00. Say what these
+ * registers hold and write them as the vendor does, unless told not to.
+ */
+static bool bringup_skip_lane_writes;
+module_param(bringup_skip_lane_writes, bool, 0444);
+
+static void qmp_pcie_sdx75_bringup(struct qmp_pcie *qmp)
+{
+	static const unsigned int regs[] = { 0x1a38, 0x1e38 };
+	void __iomem *base = qmp->serdes - qmp->cfg->offsets->serdes;
+	unsigned int i;
+	u32 before;
+
+	for (i = 0; i < ARRAY_SIZE(regs); i++) {
+		before = readl(base + regs[i]);
+		if (!bringup_skip_lane_writes)
+			writel(0, base + regs[i]);
+		dev_info(qmp->dev, "bring-up: 0x%04x was 0x%08x, is 0x%08x (%s)\n",
+			 regs[i], before, readl(base + regs[i]),
+			 bringup_skip_lane_writes ? "left alone" : "0 written");
+	}
+}
+
 static int qmp_pcie_power_on(struct phy *phy)
 {
 	struct qmp_pcie *qmp = phy_get_drvdata(phy);
@@ -6014,6 +6041,9 @@ static int qmp_pcie_power_on(struct phy *phy)
 
 	qmp_pcie_init_registers(qmp, &cfg->tbls);
 	qmp_pcie_init_registers(qmp, mode_tbls);
+
+	if (cfg == &sdx75_qmp_gen4x2_pciephy_cfg)
+		qmp_pcie_sdx75_bringup(qmp);
 
 skip_tbls_init:
 	ret = clk_bulk_prepare_enable(qmp->num_pipe_clks, qmp->pipe_clks);
@@ -6045,8 +6075,11 @@ skip_serdes_start:
 				 PHY_INIT_COMPLETE_TIMEOUT);
 	if (ret) {
 		dev_err(qmp->dev, "phy initialization timed-out\n");
+		dev_err(qmp->dev, "bring-up: status 0x%08x, mask 0x%08x\n",
+			val, mask);
 		goto err_disable_pipe_clk;
 	}
+	dev_info(qmp->dev, "bring-up: PHY ready, status 0x%08x\n", val);
 
 	return 0;
 
