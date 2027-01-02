@@ -96,7 +96,7 @@ static void ipa_server_init_complete(struct ipa_qmi *ipa_qmi)
 {
 	struct ipa *ipa = container_of(ipa_qmi, struct ipa, qmi);
 	struct qmi_handle *qmi = &ipa_qmi->server_handle;
-	struct sockaddr_qrtr *sq = &ipa_qmi->modem_sq;
+	struct sockaddr_qrtr *sq = &ipa_qmi->indication_sq;
 	struct ipa_init_complete_ind ind = { };
 	int ret;
 
@@ -173,6 +173,7 @@ static void ipa_server_bye(struct qmi_handle *qmi, unsigned int node)
 
 	/* The modem client and server go away at the same time */
 	memset(&ipa_qmi->modem_sq, 0, sizeof(ipa_qmi->modem_sq));
+	memset(&ipa_qmi->indication_sq, 0, sizeof(ipa_qmi->indication_sq));
 
 	/* initial_boot doesn't change when modem reboots */
 	/* uc_ready doesn't change when modem reboots */
@@ -210,6 +211,8 @@ static void ipa_server_indication_register(struct qmi_handle *qmi,
 				ipa_indication_register_rsp_ei, &rsp);
 	dev_info(ipa->dev, "bring-up: indication register request: %d\n", ret);
 	if (!ret) {
+		/* The indication goes to the client that asked for it */
+		ipa_qmi->indication_sq = *sq;
 		ipa_qmi->indication_requested = true;
 		ipa_qmi_ready(ipa_qmi);		/* We might be ready now */
 	} else {
