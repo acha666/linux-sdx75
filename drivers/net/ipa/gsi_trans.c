@@ -619,7 +619,17 @@ void gsi_trans_commit_wait(struct gsi_trans *trans)
 
 	__gsi_trans_commit(trans, true);
 
-	wait_for_completion(&trans->completion);
+	/* Bring-up aid: do not wait forever if the hardware does not answer,
+	 * so the caller, and with it a module load or a reboot, gets on.
+	 * The transaction is left alone, never freed, in case the hardware
+	 * completes it after all.
+	 */
+	if (!wait_for_completion_timeout(&trans->completion, 5 * HZ)) {
+		dev_err(trans->gsi->dev,
+			"bring-up: channel %u: transaction with %u TREs not completed after 5 s, giving up on it\n",
+			trans->channel_id, trans->used_count);
+		return;
+	}
 
 out_trans_free:
 	gsi_trans_free(trans);
