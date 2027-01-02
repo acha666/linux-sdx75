@@ -1792,6 +1792,14 @@ static void ath12k_core_reset(struct work_struct *work)
 
 	if (!(test_bit(ATH12K_FLAG_QMI_FW_READY_COMPLETE, &ab->dev_flags))) {
 		ath12k_warn(ab, "ignore reset dev flags 0x%lx\n", ab->dev_flags);
+		/* Bring-up only: the firmware crashed before the core was
+		 * up. Nothing is recovered, but what the firmware left
+		 * behind says why it crashed.
+		 */
+		if (test_bit(ATH12K_FLAG_CRASH_FLUSH, &ab->dev_flags)) {
+			ath12k_info(ab, "bring-up: fetching the crash dump\n");
+			ath12k_coredump_collect(ab);
+		}
 		return;
 	}
 

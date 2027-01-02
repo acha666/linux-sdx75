@@ -2464,6 +2464,16 @@ device_cleanup:
 	return ret;
 }
 
+/* Bring-up only: what the firmware is told about the host. A range of
+ * size 0 is not reported, a negative nm_modem leaves the driver's value.
+ */
+static unsigned long long bringup_ddr_start;
+module_param(bringup_ddr_start, ullong, 0444);
+static unsigned long long bringup_ddr_size;
+module_param(bringup_ddr_size, ullong, 0444);
+static int bringup_nm_modem = -1;
+module_param(bringup_nm_modem, int, 0444);
+
 /* clang stack usage explodes if this is inlined */
 static noinline_for_stack
 int ath12k_qmi_host_cap_send(struct ath12k_base *ab)
@@ -2512,6 +2522,22 @@ int ath12k_qmi_host_cap_send(struct ath12k_base *ab)
 		req.nm_modem |= SLEEP_CLOCK_SELECT_INTERNAL_BIT;
 		req.nm_modem |= PLATFORM_CAP_PCIE_GLOBAL_RESET;
 	}
+
+	if (bringup_nm_modem >= 0) {
+		req.nm_modem_valid = 1;
+		req.nm_modem = bringup_nm_modem;
+	}
+
+	if (bringup_ddr_size) {
+		req.ddr_range_valid = 1;
+		req.ddr_range[0].start = bringup_ddr_start;
+		req.ddr_range[0].size = bringup_ddr_size;
+	}
+
+	ath12k_info(ab, "bring-up: host cap nm_modem 0x%x (valid %u), ddr range 0x%llx + 0x%llx (valid %u)\n",
+		    req.nm_modem, req.nm_modem_valid,
+		    req.ddr_range[0].start, req.ddr_range[0].size,
+		    req.ddr_range_valid);
 
 	ret = ath12k_host_cap_parse_mlo(ab, &req);
 	if (ret < 0)
