@@ -130,6 +130,14 @@ ath12k_reg_notifier(struct wiphy *wiphy, struct regulatory_request *request)
 	}
 }
 
+/* Bring-up: give the firmware every enabled channel of the radio's bands,
+ * whatever the frequency range worked out for the radio says. Can be
+ * changed while the driver runs; the list goes out again when the
+ * interface comes up.
+ */
+static bool bringup_chan_list_all;
+module_param(bringup_chan_list_all, bool, 0644);
+
 int ath12k_reg_update_chan_list(struct ath12k *ar, bool wait)
 {
 	struct ieee80211_supported_band **bands;
@@ -141,6 +149,9 @@ int ath12k_reg_update_chan_list(struct ath12k *ar, bool wait)
 	int num_channels = 0;
 	int i, ret = 0;
 	bool has_eht;
+	bool bringup_all = bringup_chan_list_all;
+	int bringup_n[NUM_NL80211_BANDS] = {};
+	int bringup_left_out = 0;
 
 	if (ar->ah->state == ATH12K_HW_STATE_RESTARTING)
 		return 0;
@@ -158,12 +169,25 @@ int ath12k_reg_update_chan_list(struct ath12k *ar, bool wait)
 			if (bands[band]->channels[i].center_freq <
 			    KHZ_TO_MHZ(ar->freq_range.start_freq) ||
 			    bands[band]->channels[i].center_freq >
-			    KHZ_TO_MHZ(ar->freq_range.end_freq))
-				continue;
+			    KHZ_TO_MHZ(ar->freq_range.end_freq)) {
+				bringup_left_out++;
+				if (!bringup_all)
+					continue;
+			}
 
+			bringup_n[band]++;
 			num_channels++;
 		}
 	}
+
+	ath12k_info(ar->ab,
+		    "bring-up: channel list for the firmware: %d channels (2.4 GHz %d, 5 GHz %d, 6 GHz %d); %d outside the radio's range %u-%u MHz, %s\n",
+		    num_channels, bringup_n[NL80211_BAND_2GHZ],
+		    bringup_n[NL80211_BAND_5GHZ], bringup_n[NL80211_BAND_6GHZ],
+		    bringup_left_out,
+		    KHZ_TO_MHZ(ar->freq_range.start_freq),
+		    KHZ_TO_MHZ(ar->freq_range.end_freq),
+		    bringup_all ? "sent all the same" : "left out");
 
 	if (!num_channels) {
 		ath12k_dbg(ar->ab, ATH12K_DBG_REG,
@@ -194,10 +218,11 @@ int ath12k_reg_update_chan_list(struct ath12k *ar, bool wait)
 				continue;
 
 			/* Skip Channels that are not in current radio's range */
-			if (bands[band]->channels[i].center_freq <
-			    KHZ_TO_MHZ(ar->freq_range.start_freq) ||
-			    bands[band]->channels[i].center_freq >
-			    KHZ_TO_MHZ(ar->freq_range.end_freq))
+			if (!bringup_all &&
+			    (bands[band]->channels[i].center_freq <
+			     KHZ_TO_MHZ(ar->freq_range.start_freq) ||
+			     bands[band]->channels[i].center_freq >
+			     KHZ_TO_MHZ(ar->freq_range.end_freq)))
 				continue;
 
 			/* TODO: Set to true/false based on some condition? */
@@ -332,6 +357,18 @@ int ath12k_regd_update(struct ath12k *ar, bool init)
 
 		ath12k_mac_update_freq_range(ar, freq_low, freq_high);
 	}
+
+	ath12k_info(ab,
+		    "bring-up: radio range %u-%u MHz after the regulatory update (rules: 2.4 GHz %u-%u, 5 GHz %u-%u, 6 GHz %u-%u; limits of phy 0: %u-%u, %u-%u, of phy 1: %u-%u, %u-%u)\n",
+		    KHZ_TO_MHZ(ar->freq_range.start_freq),
+		    KHZ_TO_MHZ(ar->freq_range.end_freq),
+		    ab->reg_freq_2ghz.start_freq, ab->reg_freq_2ghz.end_freq,
+		    ab->reg_freq_5ghz.start_freq, ab->reg_freq_5ghz.end_freq,
+		    ab->reg_freq_6ghz.start_freq, ab->reg_freq_6ghz.end_freq,
+		    ab->hal_reg_cap[0].low_2ghz_chan, ab->hal_reg_cap[0].high_2ghz_chan,
+		    ab->hal_reg_cap[0].low_5ghz_chan, ab->hal_reg_cap[0].high_5ghz_chan,
+		    ab->hal_reg_cap[1].low_2ghz_chan, ab->hal_reg_cap[1].high_2ghz_chan,
+		    ab->hal_reg_cap[1].low_5ghz_chan, ab->hal_reg_cap[1].high_5ghz_chan);
 
 	/* If one of the radios within ah has already updated the regd for
 	 * the wiphy, then avoid setting regd again

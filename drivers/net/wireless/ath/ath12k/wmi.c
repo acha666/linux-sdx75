@@ -5024,6 +5024,11 @@ static int ath12k_wmi_ext_hal_reg_caps(struct ath12k_base *soc,
 		}
 
 		soc->hal_reg_cap[reg_cap.phy_id] = reg_cap;
+		ath12k_info(soc,
+			    "bring-up: limits entry %u of %u is for phy %u: 2.4 GHz %u-%u, 5 GHz %u-%u\n",
+			    i, svc_rdy_ext->n_ext_hal_reg_caps, reg_cap.phy_id,
+			    reg_cap.low_2ghz_chan, reg_cap.high_2ghz_chan,
+			    reg_cap.low_5ghz_chan, reg_cap.high_5ghz_chan);
 	}
 	return 0;
 }
@@ -5236,6 +5241,16 @@ ath12k_wmi_save_all_mac_phy_info(struct ath12k_base *ab,
 				   mac_phy_info->hw_freq_range.high_2ghz_freq,
 				   mac_phy_info->hw_freq_range.low_5ghz_freq,
 				   mac_phy_info->hw_freq_range.high_5ghz_freq);
+
+			ath12k_info(ab,
+				    "bring-up: hw mode %u phy %u pdev %u bands 0x%x: chains 2.4 GHz tx 0x%x rx 0x%x, 5 GHz tx 0x%x rx 0x%x\n",
+				    hw_mode_id, le32_to_cpu(mac_phy_cap->phy_id),
+				    ath12k_wmi_mac_phy_get_pdev_id(mac_phy_cap),
+				    le32_to_cpu(mac_phy_cap->supported_bands),
+				    le32_to_cpu(mac_phy_cap->tx_chain_mask_2g),
+				    le32_to_cpu(mac_phy_cap->rx_chain_mask_2g),
+				    le32_to_cpu(mac_phy_cap->tx_chain_mask_5g),
+				    le32_to_cpu(mac_phy_cap->rx_chain_mask_5g));
 
 			mac_phy_cap++;
 			mac_phy_info++;
@@ -6133,6 +6148,8 @@ static int ath12k_wmi_svc_rdy_ext2_parse(struct ath12k_base *ab,
 
 			ath12k_dbg(ab, ATH12K_DBG_WMI, "sbs_lower_band_end_freq %u\n",
 				   ab->wmi_ab.sbs_lower_band_end_freq);
+			ath12k_info(ab, "bring-up: SBS cutoff frequency %u MHz\n",
+				    ab->wmi_ab.sbs_lower_band_end_freq);
 
 			ret = ath12k_wmi_update_hw_mode_list(ab);
 			if (ret) {
@@ -7614,6 +7631,42 @@ static void ath12k_vdev_stopped_event(struct ath12k_base *ab, struct sk_buff *sk
 	ath12k_dbg(ab, ATH12K_DBG_WMI, "vdev stopped for vdev id %d", vdev_id);
 }
 
+/* Bring-up: what the scan in progress went to and what came in. One chip,
+ * events come one after the other, so plain counters do.
+ */
+static struct {
+	u32 visited[3];
+	u32 heard[3];
+	u32 dropped;
+	u32 info[3];
+	s32 noise_min[3];
+	s32 noise_max[3];
+	u32 busy_max[3];
+} bringup_scan;
+
+static int ath12k_bringup_band(u32 freq)
+{
+	return freq < 3000 ? 0 : freq < 5925 ? 1 : 2;
+}
+
+static void ath12k_bringup_scan_report(struct ath12k_base *ab, u32 reason)
+{
+	ath12k_info(ab,
+		    "bring-up: scan ended, reason %u: channels visited 2.4 GHz %u, 5 GHz %u, 6 GHz %u; frames heard 2.4 GHz %u, 5 GHz %u, 6 GHz %u; thrown away by the driver %u\n",
+		    reason, bringup_scan.visited[0], bringup_scan.visited[1],
+		    bringup_scan.visited[2], bringup_scan.heard[0],
+		    bringup_scan.heard[1], bringup_scan.heard[2],
+		    bringup_scan.dropped);
+	ath12k_info(ab,
+		    "bring-up: channel reports 2.4 GHz %u (noise %d..%d dBm, busiest %u%%), 5 GHz %u (noise %d..%d dBm, busiest %u%%), 6 GHz %u (noise %d..%d dBm, busiest %u%%)\n",
+		    bringup_scan.info[0], bringup_scan.noise_min[0],
+		    bringup_scan.noise_max[0], bringup_scan.busy_max[0],
+		    bringup_scan.info[1], bringup_scan.noise_min[1],
+		    bringup_scan.noise_max[1], bringup_scan.busy_max[1],
+		    bringup_scan.info[2], bringup_scan.noise_min[2],
+		    bringup_scan.noise_max[2], bringup_scan.busy_max[2]);
+}
+
 static void ath12k_mgmt_rx_event(struct ath12k_base *ab, struct sk_buff *skb)
 {
 	struct ath12k_wmi_mgmt_rx_arg rx_ev = {};
@@ -7638,6 +7691,9 @@ static void ath12k_mgmt_rx_event(struct ath12k_base *ab, struct sk_buff *skb)
 	ath12k_dbg(ab, ATH12K_DBG_MGMT, "mgmt rx event status %08x\n",
 		   rx_ev.status);
 
+	bringup_scan.heard[ath12k_bringup_band(rx_ev.chan_freq ? rx_ev.chan_freq :
+					       rx_ev.channel <= 14 ? 2412 : 5180)]++;
+
 	rcu_read_lock();
 	ar = ath12k_mac_get_ar_by_pdev_id(ab, rx_ev.pdev_id);
 
@@ -7652,6 +7708,7 @@ static void ath12k_mgmt_rx_event(struct ath12k_base *ab, struct sk_buff *skb)
 	    (rx_ev.status & (WMI_RX_STATUS_ERR_DECRYPT |
 			     WMI_RX_STATUS_ERR_KEY_CACHE_MISS |
 			     WMI_RX_STATUS_ERR_CRC))) {
+		bringup_scan.dropped++;
 		dev_kfree_skb(skb);
 		goto exit;
 	}
@@ -7672,6 +7729,7 @@ static void ath12k_mgmt_rx_event(struct ath12k_base *ab, struct sk_buff *skb)
 		 * mac80211 has been changed.
 		 */
 		WARN_ON_ONCE(1);
+		bringup_scan.dropped++;
 		dev_kfree_skb(skb);
 		goto exit;
 	}
@@ -7872,15 +7930,18 @@ static void ath12k_scan_event(struct ath12k_base *ab, struct sk_buff *skb)
 
 	switch (le32_to_cpu(scan_ev.event_type)) {
 	case WMI_SCAN_EVENT_STARTED:
+		memset(&bringup_scan, 0, sizeof(bringup_scan));
 		ath12k_wmi_event_scan_started(ar);
 		break;
 	case WMI_SCAN_EVENT_COMPLETED:
+		ath12k_bringup_scan_report(ab, le32_to_cpu(scan_ev.reason));
 		ath12k_wmi_event_scan_completed(ar);
 		break;
 	case WMI_SCAN_EVENT_BSS_CHANNEL:
 		ath12k_wmi_event_scan_bss_chan(ar);
 		break;
 	case WMI_SCAN_EVENT_FOREIGN_CHAN:
+		bringup_scan.visited[ath12k_bringup_band(le32_to_cpu(scan_ev.channel_freq))]++;
 		ath12k_wmi_event_scan_foreign_chan(ar, le32_to_cpu(scan_ev.channel_freq));
 		break;
 	case WMI_SCAN_EVENT_START_FAILED:
@@ -8070,6 +8131,21 @@ static void ath12k_chan_info_event(struct ath12k_base *ab, struct sk_buff *skb)
 	if (le32_to_cpu(ch_info_ev.cmd_flags) == WMI_CHAN_INFO_END_RESP) {
 		ath12k_dbg(ab, ATH12K_DBG_WMI, "chan info report completed\n");
 		return;
+	}
+
+	if (le32_to_cpu(ch_info_ev.cycle_count)) {
+		int b = ath12k_bringup_band(le32_to_cpu(ch_info_ev.freq));
+		s32 noise = le32_to_cpu(ch_info_ev.noise_floor);
+		u32 busy = div_u64((u64)le32_to_cpu(ch_info_ev.rx_clear_count) * 100,
+				   le32_to_cpu(ch_info_ev.cycle_count));
+
+		if (!bringup_scan.info[b]++) {
+			bringup_scan.noise_min[b] = noise;
+			bringup_scan.noise_max[b] = noise;
+		}
+		bringup_scan.noise_min[b] = min(bringup_scan.noise_min[b], noise);
+		bringup_scan.noise_max[b] = max(bringup_scan.noise_max[b], noise);
+		bringup_scan.busy_max[b] = max(bringup_scan.busy_max[b], busy);
 	}
 
 	rcu_read_lock();
