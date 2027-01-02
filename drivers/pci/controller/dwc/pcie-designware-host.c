@@ -13,6 +13,7 @@
 #include <linux/irqchip/chained_irq.h>
 #include <linux/irqchip/irq-msi-lib.h>
 #include <linux/irqdomain.h>
+#include <linux/moduleparam.h>
 #include <linux/msi.h>
 #include <linux/of_address.h>
 #include <linux/of_pci.h>
@@ -333,6 +334,13 @@ static int dw_pcie_parse_split_msi_irq(struct dw_pcie_rp *pp)
 	return 0;
 }
 
+/* Bring-up only: the bus address the port takes message interrupts on. 0
+ * leaves the choice to the driver. Nothing keeps memory for the devices
+ * away from this address.
+ */
+static unsigned long long bringup_msi_addr;
+module_param(bringup_msi_addr, ullong, 0644);
+
 int dw_pcie_msi_host_init(struct dw_pcie_rp *pp)
 {
 	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
@@ -393,6 +401,13 @@ int dw_pcie_msi_host_init(struct dw_pcie_rp *pp)
 	 * address if it's a 32-bit address. Otherwise, try 32-bit and 64-bit
 	 * coherent memory allocation one by one.
 	 */
+	if (bringup_msi_addr) {
+		pp->msi_data = bringup_msi_addr;
+		dev_info(dev, "bring-up: MSI target address set to 0x%llx\n",
+			 (u64)pp->msi_data);
+		return 0;
+	}
+
 	if (!(pp->cfg0_base & GENMASK_ULL(63, 32))) {
 		pp->msi_data = pp->cfg0_base;
 		return 0;
