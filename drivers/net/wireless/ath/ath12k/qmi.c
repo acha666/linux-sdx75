@@ -2380,6 +2380,15 @@ static void ath12k_host_cap_hw_link_id_init(struct ath12k_hw_group *ag)
 	ag->hw_link_id_init_done = true;
 }
 
+/* Bring-up only: tell the firmware the MLO topology of the chip although
+ * the group is not MLO capable, as the vendor's driver does for this chip
+ * whatever the firmware says of itself. The value is the group id to send
+ * (the vendor's driver sends 0, this driver would send its own group id);
+ * -1 leaves the driver alone. Nothing else changes: the host keeps MLO off.
+ */
+static int bringup_mlo_group = -1;
+module_param(bringup_mlo_group, int, 0444);
+
 static int ath12k_host_cap_parse_mlo(struct ath12k_base *ab,
 				     struct qmi_wlanfw_host_cap_req_msg_v01 *req)
 {
@@ -2389,11 +2398,15 @@ static int ath12k_host_cap_parse_mlo(struct ath12k_base *ab,
 	u8 hw_link_id = 0;
 	int i, j, ret;
 
-	if (!ag->mlo_capable) {
+	if (!ag->mlo_capable && bringup_mlo_group < 0) {
 		ath12k_dbg(ab, ATH12K_DBG_QMI,
 			   "MLO is disabled hence skip QMI MLO cap\n");
 		return 0;
 	}
+
+	if (!ag->mlo_capable)
+		ath12k_info(ab, "bring-up: the group is not MLO capable, the topology goes to the firmware all the same, group id %d\n",
+			    bringup_mlo_group);
 
 	if (!ab->qmi.num_radios || ab->qmi.num_radios == U8_MAX) {
 		ag->mlo_capable = false;
@@ -2414,6 +2427,8 @@ static int ath12k_host_cap_parse_mlo(struct ath12k_base *ab,
 	req->mlo_chip_id = ab->device_id;
 	req->mlo_group_id_valid = 1;
 	req->mlo_group_id = ag->id;
+	if (bringup_mlo_group >= 0)
+		req->mlo_group_id = bringup_mlo_group;
 	req->max_mlo_peer_valid = 1;
 	/* Max peer number generally won't change for the same device
 	 * but needs to be synced with host driver.
@@ -2521,6 +2536,33 @@ ath12k_qmi_bringup_host_cap(struct qmi_wlanfw_host_cap_req_msg_v01 *req)
 	}
 }
 
+/* What ath12k_host_cap_parse_mlo() fills in for one WCN7850 that is alone
+ * in its group and has said it has two radios; for the check below only.
+ */
+static void
+ath12k_qmi_bringup_mlo_example(struct qmi_wlanfw_host_cap_req_msg_v01 *req)
+{
+	struct wlfw_host_mlo_chip_info_s_v01 *info = &req->mlo_chip_info[0];
+
+	req->mlo_capable_valid = 1;
+	req->mlo_capable = 1;
+	req->mlo_chip_id_valid = 1;
+	req->mlo_chip_id = 0;
+	req->mlo_group_id_valid = 1;
+	req->mlo_group_id = bringup_mlo_group;
+	req->max_mlo_peer_valid = 1;
+	req->max_mlo_peer = 32;
+	req->mlo_num_chips_valid = 1;
+	req->mlo_num_chips = 1;
+	req->mlo_chip_info_valid = 1;
+	info->chip_id = 0;
+	info->num_local_links = 2;
+	info->hw_link_id[0] = 0;
+	info->hw_link_id[1] = 1;
+	info->valid_mlo_link_id[0] = 1;
+	info->valid_mlo_link_id[1] = 1;
+}
+
 /* The request as it goes to the firmware, QMI header included */
 static void *
 ath12k_qmi_bringup_host_cap_encode(struct qmi_wlanfw_host_cap_req_msg_v01 *req,
@@ -2534,7 +2576,8 @@ ath12k_qmi_bringup_host_cap_encode(struct qmi_wlanfw_host_cap_req_msg_v01 *req,
 }
 
 /* Reads as the bytes of a request that holds nothing but the overrides
- * above: a way to check their encoding without a chip.
+ * above, and the topology when that is asked for: a way to check their
+ * encoding without a chip.
  */
 static int bringup_host_cap_get(char *buffer, const struct kernel_param *kp)
 {
@@ -2547,6 +2590,8 @@ static int bringup_host_cap_get(char *buffer, const struct kernel_param *kp)
 		return -ENOMEM;
 
 	ath12k_qmi_bringup_host_cap(req);
+	if (bringup_mlo_group >= 0)
+		ath12k_qmi_bringup_mlo_example(req);
 	msg = ath12k_qmi_bringup_host_cap_encode(req, &len);
 	kfree(req);
 	if (IS_ERR(msg))
@@ -4025,6 +4070,26 @@ out:
 	return ret;
 }
 
+/* Bring-up only: the configuration request as it goes to the firmware,
+ * QMI header included, transaction id 0.
+ */
+static void
+ath12k_qmi_bringup_wlan_cfg_log(struct qmi_wlanfw_wlan_cfg_req_msg_v01 *req)
+{
+	size_t len = QMI_WLANFW_WLAN_CFG_REQ_MSG_V01_MAX_LEN;
+	void *msg;
+
+	msg = qmi_encode_message(QMI_REQUEST, QMI_WLANFW_WLAN_CFG_REQ_V01,
+				 &len, 0, qmi_wlanfw_wlan_cfg_req_msg_v01_ei,
+				 req);
+	if (IS_ERR(msg))
+		return;
+
+	print_hex_dump(KERN_INFO, "ath12k bring-up: wlan cfg request: ",
+		       DUMP_PREFIX_OFFSET, 32, 1, msg, len, false);
+	kfree(msg);
+}
+
 static int ath12k_qmi_wlanfw_wlan_cfg_send(struct ath12k_base *ab)
 {
 	struct qmi_wlanfw_wlan_cfg_req_msg_v01 *req;
@@ -4144,6 +4209,8 @@ static int ath12k_qmi_wlanfw_wlan_cfg_send(struct ath12k_base *ab)
 	} else {
 		req->shadow_reg_v3_valid = 0;
 	}
+
+	ath12k_qmi_bringup_wlan_cfg_log(req);
 
 	ret = qmi_txn_init(&ab->qmi.handle, &txn,
 			   qmi_wlanfw_wlan_cfg_resp_msg_v01_ei, &resp);
