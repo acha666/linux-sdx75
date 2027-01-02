@@ -5,6 +5,7 @@
  */
 
 #include <linux/elf.h>
+#include <linux/hex.h>
 
 #include "qmi.h"
 #include "core.h"
@@ -2492,7 +2493,8 @@ device_cleanup:
 }
 
 /* Bring-up only: what the firmware is told about the host. A range of
- * size 0 is not reported, a negative nm_modem leaves the driver's value.
+ * size 0 is not reported. nm_modem: -1 leaves the driver's value, -2 leaves
+ * the element out as the vendor's driver does, any other value is sent.
  */
 static unsigned long long bringup_ddr_start;
 module_param(bringup_ddr_start, ullong, 0444);
@@ -2501,6 +2503,67 @@ module_param(bringup_ddr_size, ullong, 0444);
 static int bringup_nm_modem = -1;
 module_param(bringup_nm_modem, int, 0444);
 
+static void
+ath12k_qmi_bringup_host_cap(struct qmi_wlanfw_host_cap_req_msg_v01 *req)
+{
+	if (bringup_nm_modem == -2) {
+		req->nm_modem_valid = 0;
+		req->nm_modem = 0;
+	} else if (bringup_nm_modem >= 0) {
+		req->nm_modem_valid = 1;
+		req->nm_modem = bringup_nm_modem;
+	}
+
+	if (bringup_ddr_size) {
+		req->ddr_range_valid = 1;
+		req->ddr_range[0].start = bringup_ddr_start;
+		req->ddr_range[0].size = bringup_ddr_size;
+	}
+}
+
+/* The request as it goes to the firmware, QMI header included */
+static void *
+ath12k_qmi_bringup_host_cap_encode(struct qmi_wlanfw_host_cap_req_msg_v01 *req,
+				   size_t *len)
+{
+	*len = QMI_WLANFW_HOST_CAP_REQ_MSG_V01_MAX_LEN;
+
+	return qmi_encode_message(QMI_REQUEST, QMI_WLANFW_HOST_CAP_REQ_V01,
+				  len, 0, qmi_wlanfw_host_cap_req_msg_v01_ei,
+				  req);
+}
+
+/* Reads as the bytes of a request that holds nothing but the overrides
+ * above: a way to check their encoding without a chip.
+ */
+static int bringup_host_cap_get(char *buffer, const struct kernel_param *kp)
+{
+	struct qmi_wlanfw_host_cap_req_msg_v01 *req;
+	size_t len;
+	void *msg;
+
+	req = kzalloc(sizeof(*req), GFP_KERNEL);
+	if (!req)
+		return -ENOMEM;
+
+	ath12k_qmi_bringup_host_cap(req);
+	msg = ath12k_qmi_bringup_host_cap_encode(req, &len);
+	kfree(req);
+	if (IS_ERR(msg))
+		return PTR_ERR(msg);
+
+	bin2hex(buffer, msg, len);
+	buffer[2 * len] = '\n';
+	kfree(msg);
+
+	return 2 * len + 1;
+}
+
+static const struct kernel_param_ops bringup_host_cap_ops = {
+	.get = bringup_host_cap_get,
+};
+module_param_cb(bringup_host_cap, &bringup_host_cap_ops, NULL, 0444);
+
 /* clang stack usage explodes if this is inlined */
 static noinline_for_stack
 int ath12k_qmi_host_cap_send(struct ath12k_base *ab)
@@ -2508,6 +2571,8 @@ int ath12k_qmi_host_cap_send(struct ath12k_base *ab)
 	struct qmi_wlanfw_host_cap_req_msg_v01 req = {};
 	struct qmi_wlanfw_host_cap_resp_msg_v01 resp = {};
 	struct qmi_txn txn;
+	size_t bringup_len;
+	void *bringup_msg;
 	int ret = 0;
 
 	req.num_clients_valid = 1;
@@ -2550,16 +2615,7 @@ int ath12k_qmi_host_cap_send(struct ath12k_base *ab)
 		req.nm_modem |= PLATFORM_CAP_PCIE_GLOBAL_RESET;
 	}
 
-	if (bringup_nm_modem >= 0) {
-		req.nm_modem_valid = 1;
-		req.nm_modem = bringup_nm_modem;
-	}
-
-	if (bringup_ddr_size) {
-		req.ddr_range_valid = 1;
-		req.ddr_range[0].start = bringup_ddr_start;
-		req.ddr_range[0].size = bringup_ddr_size;
-	}
+	ath12k_qmi_bringup_host_cap(&req);
 
 	ath12k_info(ab, "bring-up: host cap nm_modem 0x%x (valid %u), ddr range 0x%llx + 0x%llx (valid %u)\n",
 		    req.nm_modem, req.nm_modem_valid,
@@ -2573,6 +2629,14 @@ int ath12k_qmi_host_cap_send(struct ath12k_base *ab)
 	if (ab->qmi.dynamic_ddr_support) {
 		req.dynamic_mem_support_valid = 1;
 		req.dynamic_mem_support = 1;
+	}
+
+	bringup_msg = ath12k_qmi_bringup_host_cap_encode(&req, &bringup_len);
+	if (!IS_ERR(bringup_msg)) {
+		print_hex_dump(KERN_INFO, "ath12k bring-up: host cap request: ",
+			       DUMP_PREFIX_OFFSET, 32, 1, bringup_msg,
+			       bringup_len, false);
+		kfree(bringup_msg);
 	}
 
 	ret = qmi_txn_init(&ab->qmi.handle, &txn,
